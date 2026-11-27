@@ -346,6 +346,39 @@ class ArchiveTests(unittest.TestCase):
             normalize_table(binary, "gpkg")
         self.assertTrue(issubclass(NotTabular, Unprofilable))  # final: indexed as metadata, not retried
 
+    def test_title_rows_above_the_header_are_skipped(self):
+        from crawlers.invenio.transformer import normalize_table
+        cases = {
+            "preamble.csv": "Survey of things, 2015-2016\nSource: synthetic\n\nid,name,score\n1,a,3\n2,b,4\n",
+            # Mexico census catalogs: a title in the first cell, the rest of the line empty
+            "catalog.csv": "Municipios de la Cartografia,,,\n,,,\nclave,municipio,entidad,poblacion\n001,Aguascalientes,01,10\n",
+        }
+        expected = {"preamble.csv": (["id", "name", "score"], 2), "catalog.csv": (["clave", "municipio", "entidad", "poblacion"], 1)}
+        for name, text in cases.items():
+            path = Path(self.tmp.name) / name
+            path.write_text(text)
+            table = normalize_table(path, "csv")
+            self.assertEqual((table.headers, table.rows), expected[name], name)
+
+    def test_spreadsheet_caption_row_is_skipped(self):  # CaltechDATA supplemental tables
+        from crawlers.invenio.transformer import normalize_table
+        path = Path(self.tmp.name) / "supp.xlsx"
+        rows = [["Table S1: binding affinities", None, None], [None, None, None],
+                ["protein", "kd_nm", "replicates"], ["A", 1.5, 3], ["B", 2.0, 3]]
+        pd.DataFrame(rows).to_excel(path, index=False, header=False)
+        table = normalize_table(path, "xlsx")
+        self.assertEqual(table.headers, ["protein", "kd_nm", "replicates"])
+        self.assertEqual(table.rows, 2)
+
+    def test_header_detection_leaves_normal_files_alone(self):
+        from crawlers.invenio.transformer import header_row, normalize_table
+        self.assertEqual(header_row([["a", "b", "c"], ["1", "", ""], ["2", "3", "4"]]), 0)  # sparse data row later
+        self.assertEqual(header_row([["2001", "2002", "2003"], ["5", "6", "7"]]), 0)  # numeric header kept
+        self.assertEqual(header_row([["only"], ["one"], ["column"]]), 0)  # one-column files
+        path = Path(self.tmp.name) / "names.csv"
+        path.write_text("city\xa0,score\nParis,1\n")
+        self.assertEqual(normalize_table(path, "csv").headers, ["city", "score"])  # non-breaking space
+
     def test_utf16_csv_is_read(self):  # Windows "Unicode text" exports
         from crawlers.invenio.transformer import normalize_table
         path = Path(self.tmp.name) / "utf16.csv"
@@ -640,8 +673,7 @@ class TransformerTests(unittest.TestCase):
         self.assertEqual(record["profiler_metadata"]["nb_rows"], 3000)
         self.assertEqual([c["name"] for c in record["profiler_metadata"]["columns"]], ["a", "b"])
 
-    @unittest.expectedFailure
-    def test_title_rows_above_header(self):  # known gap: header is assumed to be on row 1
+    def test_title_rows_above_header(self):  # was a known gap: the header was assumed to be on row 1
         preamble = "Survey of permits 2020\nSource: NYC DOB\n\n"
         record = self.profile("preamble.csv", lambda p: p.write_text(preamble + self.frame.to_csv(index=False)))
         self.assert_profiled(record)

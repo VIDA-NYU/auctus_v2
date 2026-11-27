@@ -22,6 +22,7 @@ import datetime as dt
 import gzip
 import hashlib
 import io
+import itertools
 import json
 import logging
 import os
@@ -139,8 +140,46 @@ MISSING_TOKENS = frozenset({"", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN"
                             "1.#QNAN", "<NA>", "N/A", "NA", "NULL", "NaN", "None", "n/a", "nan", "null"})
 
 
+# Rows scanned for the header: titles, captions and notes above it are skipped.
+HEADER_SCAN_ROWS = 50
+
+
+def _filled(row) -> int:
+    return sum(1 for v in row if v is not None and str(v).strip() not in ("", "nan", "None"))
+
+
+def header_row(rows: list[list[Any]]) -> int:
+    """Index of the header among a file's first rows: titles, captions and notes above it are skipped.
+
+    Survey and spreadsheet exports often start with a title, a caption or notes ("Municipios de
+    la Cartografía...", "Table S1: ..."), and the real header comes a few rows down; read from row 1,
+    the columns came out as Unnamed / _duplicated_ and the header became a data row.
+
+    A row is dense when it fills at least 75% of the table's typical width (the most common number
+    of filled cells). A dense first row is always the header, even an all-numeric one (years), so
+    ordinary files are untouched. Otherwise the header is the first dense row, or the row just above
+    it when that one is only a cell short (a header with an empty first cell over full data rows).
+    """
+    widths = [_filled(r) for r in rows[:HEADER_SCAN_ROWS]]
+    multi = [w for w in widths if w >= 2]
+    if not multi:
+        return 0
+    typical = max(set(multi), key=lambda w: (multi.count(w), w))
+    dense = max(2, -(-3 * typical // 4))  # ceil(0.75 * typical)
+    first = next((i for i, w in enumerate(widths) if w >= dense), 0)
+    if first > 0 and widths[first - 1] >= max(2, typical - 1):
+        return first - 1
+    return first
+
+
+def _clean_name(name: Any) -> str:
+    """A column name with non-breaking and other odd spaces made plain ("city\xa0" -> "city")."""
+    return " ".join(str(name).replace("\xa0", " ").split()) if name is not None else ""
+
+
 def _write_table(header: list[str], records, out: Path) -> Table:
     """Write rows to `out` as normalized CSV, keeping the first MAX_PROFILED_COLUMNS columns."""
+    header = [_clean_name(h) for h in header]
     kept = [str(h) for h in header[:MAX_PROFILED_COLUMNS]]
     width, head_rows, count = len(kept), [], 0
     with open(out, "w", encoding="utf-8", newline="") as fh:
@@ -263,12 +302,16 @@ def normalize_table(raw: Path, extension: str) -> Table:
         # later one (CaltechDATA), so empty sheets are skipped.
         engine = "openpyxl" if extension == "xlsx" else "xlrd"
         workbook = pd.ExcelFile(raw, engine=engine)
-        frame = pd.DataFrame()
+        rows: list[list[str]] = []
         for sheet in workbook.sheet_names:
-            frame = workbook.parse(sheet, dtype=str).fillna("")
-            if not frame.empty or len(frame.columns):
+            frame = workbook.parse(sheet, dtype=str, header=None).fillna("")
+            rows = [list(r) for r in frame.itertuples(index=False, name=None)]
+            if any(_filled(r) for r in rows):
                 break
-        return _write_table(list(frame.columns), frame.itertuples(index=False, name=None), out)
+        if not rows:
+            return _write_table([], [], out)
+        start = header_row(rows)
+        return _write_table(rows[start], rows[start + 1:], out)
     if extension in DATABASE_EXTENSIONS:
         raise NotTabular("a database: its tables are profiled one by one, not the file as text")
     require_text(raw, extension)
@@ -276,8 +319,11 @@ def normalize_table(raw: Path, extension: str) -> Table:
     # utf-8-sig drops a BOM; undecodable bytes (Windows-1252 uploads) are replaced.
     with _open_text(raw, extension) as fh:
         reader = csv.reader(fh, delimiter=separator)
-        header = next(reader, [])
-        return _write_table(header, reader, out)
+        head = list(itertools.islice(reader, HEADER_SCAN_ROWS))
+        if not head:
+            return _write_table([], [], out)
+        start = header_row(head)
+        return _write_table(head[start], itertools.chain(head[start + 1:], reader), out)
 
 
 def require_text(raw: Path, extension: str) -> None:
