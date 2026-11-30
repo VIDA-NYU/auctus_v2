@@ -582,6 +582,10 @@ async def process_dataset_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]
                 "profiling": None,
                 "metrics": {},
             }
+            if final:
+                # Say why the doc has no profile, like the archive path's too_large_record
+                # (8 India shapefiles over the cap were indexed blank, with no reason).
+                full_metadata_record["errors"] = [f"not profiled: {exc}"]
             if source_record:
                 # Unprofilable InvenioRDM files stay findable through their record metadata.
                 full_metadata_record.update({

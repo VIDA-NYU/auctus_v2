@@ -346,6 +346,24 @@ class ArchiveTests(unittest.TestCase):
             normalize_table(binary, "gpkg")
         self.assertTrue(issubclass(NotTabular, Unprofilable))  # final: indexed as metadata, not retried
 
+    def test_unprofilable_file_says_why(self):  # 8 shapefiles over the cap were indexed blank, no reason
+        import asyncio
+        from unittest import mock
+        from crawlers.invenio.transformer import TooLarge
+        from storage import arq_worker
+        indexed = []
+
+        async def capture(record, *args):
+            indexed.append(record)
+
+        meta = {"dataset_id": "d1", "file_extension": "shp", "file_key": "a.zip/a.shp", "provider": "invenio",
+                "record": {"title": "Villages", "landing_url": "https://x/records/1"}}
+        with mock.patch.object(arq_worker, "build_full_record", side_effect=TooLarge("file is larger than the 10-byte limit")), \
+                mock.patch.object(arq_worker, "persist_and_index", capture):
+            asyncio.run(arq_worker.process_dataset_task({"os_client": object(), "storage_client": object(),
+                                                         "embedding_model": object()}, meta))
+        self.assertEqual(indexed[0]["errors"], ["not profiled: file is larger than the 10-byte limit"])
+
     def test_utf16_csv_is_read(self):  # Windows "Unicode text" exports
         from crawlers.invenio.transformer import normalize_table
         path = Path(self.tmp.name) / "utf16.csv"
