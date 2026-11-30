@@ -379,6 +379,198 @@ class ArchiveTests(unittest.TestCase):
         path.write_text("city\xa0,score\nParis,1\n")
         self.assertEqual(normalize_table(path, "csv").headers, ["city", "score"])  # non-breaking space
 
+    def test_units_row_becomes_column_metadata(self):  # names over units: units are never data
+        from crawlers.invenio.transformer import normalize_table, profile_local_file
+        path = Path(self.tmp.name) / "spectrum.csv"
+        path.write_text("Wavelength,CO,N2\nnm,-,%\n250.1,0.1,3\n251.2,0.2,4\n252.3,0.3,5\n")
+        table = normalize_table(path, "csv", path.name)
+        self.assertEqual((table.headers, table.rows), (["Wavelength", "CO", "N2"], 3))
+        self.assertEqual(table.units, {"Wavelength": "nm", "N2": "%"})  # a bare "-" isn't a unit
+        columns = {c["name"]: c for c in profile_local_file(path)["profiler_metadata"]["columns"]}
+        self.assertEqual(columns["Wavelength"].get("unit"), "nm")
+
+    def test_side_by_side_tables_keep_the_main_one(self):  # a summary block right of the data
+        from crawlers.invenio.transformer import normalize_table
+        path = Path(self.tmp.name) / "sides.csv"
+        lines = ["site,depth,count,,stat,value"] + [f"s{i},{i * 1.5},{i},,{'mean' if i == 1 else 'sd' if i == 2 else ''},"
+                                                     f"{'4.5' if i < 3 else ''}" for i in range(1, 11)]
+        path.write_text("\n".join(lines) + "\n")
+        table = normalize_table(path, "csv", path.name)
+        self.assertEqual((table.headers, table.rows), (["site", "depth", "count"], 10))
+        self.assertEqual(table.region["small_tables_skipped"], 1)  # the 2 x 2 box: counted, not profiled
+        lists = Path(self.tmp.name) / "subjects.csv"  # independent lists side by side, 2 empty columns apart
+        lists.write_text("Category,,,Primary subject\n" + "".join(f"Art {i},,,Topic {i}\n" for i in range(6)))
+        self.assertEqual(normalize_table(lists, "csv", lists.name).headers, ["Category", "Primary subject"])
+
+    def test_same_schema_panels_are_one_table(self):  # figure panels: titles over repeated column names
+        from crawlers.invenio.transformer import normalize_table
+        path = Path(self.tmp.name) / "panels.xlsx"
+        rows = [["Panel A", None, None, "Panel B", None], ["Time (s)", "Radius", None, "Time (s)", "Radius"]]
+        rows += [[i, 7 - i / 10, None, i, 6 - i / 10] for i in range(5)] + [[5, 6.5, None, None, None]]
+        pd.DataFrame(rows).to_excel(path, index=False, header=False)
+        table = normalize_table(path, "xlsx", path.name)
+        self.assertEqual(table.headers, ["Time (s)", "Radius"])
+        self.assertEqual(table.rows, 6 + 5)  # both panels, one after the other
+        self.assertEqual(table.region["parts"], 2)
+        self.assertIn("Panel A", table.region["caption"])
+
+    def test_codebook_first_workbook_profiles_the_data_sheet(self):  # 9 CaltechDATA workbooks
+        from crawlers.invenio.transformer import profile_workbook_file
+        path = Path(self.tmp.name) / "plates.xlsx"
+        with pd.ExcelWriter(path) as writer:
+            pd.DataFrame([["Variable", "Code", "Label"], ["status", "1", "alive"], ["", "2", "dead"]]).to_excel(
+                writer, sheet_name="Codebook", index=False, header=False)
+            pd.DataFrame({"plate": range(1, 9), "count": [3, 4, 5, 3, 2, 6, 7, 1],
+                          "status": [1, 2, 1, 1, 2, 1, 2, 1]}).to_excel(writer, sheet_name="Data", index=False)
+        records = profile_workbook_file(path, "xlsx", {"dataset_id": "wb:1", "file_key": path.name})
+        self.assertEqual(len(records), 1)  # one data sheet: the normal single-table path
+        self.assertEqual(records[0]["id"], "wb:1")
+        self.assertEqual([c["name"] for c in records[0]["profiler_metadata"]["columns"]], ["plate", "count", "status"])
+        self.assertEqual(records[0]["source_record"]["regions"]["sheet"], "Data")
+        status = records[0]["profiler_metadata"]["columns"][2]  # the codebook sheet is its documentation
+        self.assertEqual(status.get("value_labels_source"), "plates.xlsx#Codebook.csv")
+
+    def test_multi_sheet_workbook_is_one_job_with_a_record_per_dataset(self):
+        from crawlers.invenio.transformer import is_workbook_job, profile_workbook_file
+        path = Path(self.tmp.name) / "figures.xlsx"
+        with pd.ExcelWriter(path) as writer:
+            for sheet in ("Figure 2b", "Figure 2c"):  # same columns: one dataset with two parts
+                pd.DataFrame({"time": range(6), "signal": [0.1 * i for i in range(6)]}).to_excel(
+                    writer, sheet_name=sheet, index=False)
+            pd.DataFrame({"strain": ["N2", "csr-1", "WT", "SIN"], "lifespan": [18.4, 14.4, 20.0, 13.4],
+                          "n": [47, 46, 72, 70]}).to_excel(writer, sheet_name="Table 1", index=False)
+            pd.DataFrame([["Notes"], ["Figure 2: signal over time, arbitrary units."]]).to_excel(
+                writer, sheet_name="Notes", index=False, header=False)
+        meta = {"dataset_id": "wb:2", "file_key": path.name, "file_extension": "xlsx", "file_url": "https://x"}
+        self.assertTrue(is_workbook_job(meta))
+        self.assertTrue(is_workbook_job({**meta, "zip_member": "a/b.xlsx"}))  # a large zip's member too
+        self.assertFalse(is_workbook_job({**meta, "member_group": {"pattern": "b#.xlsx"}}))  # groups: their own job
+        records = profile_workbook_file(path, "xlsx", meta)
+        by_key = {r["source_record"]["file_key"]: r for r in records}
+        self.assertEqual(sorted(by_key), ["figures.xlsx#Figure 2b ... Figure 2c", "figures.xlsx#Table 1"])
+        figures = by_key["figures.xlsx#Figure 2b ... Figure 2c"]
+        self.assertEqual(figures["profiler_metadata"]["nb_rows"], 12)
+        self.assertEqual(figures["source_record"]["workbook"]["sheets"], ["Figure 2b", "Figure 2c"])
+        self.assertTrue(all(r["archive_dataset_id"] == "wb:2" and r["id"].startswith("wb:2:") for r in records))
+        self.assertEqual(len({r["id"] for r in records}), 2)
+        again = profile_workbook_file(path, "xlsx", meta)  # ids are stable across runs
+        self.assertEqual(sorted(r["id"] for r in again), sorted(r["id"] for r in records))
+
+    def write_figures_workbook(self, path):  # 2 data sheets with the same columns + a table + notes
+        with pd.ExcelWriter(path) as writer:
+            for sheet in ("Figure 2b", "Figure 2c"):
+                pd.DataFrame({"time": range(6), "signal": [0.1 * i for i in range(6)]}).to_excel(
+                    writer, sheet_name=sheet, index=False)
+            pd.DataFrame({"strain": ["N2", "csr-1", "WT", "SIN"], "lifespan": [18.4, 14.4, 20.0, 13.4],
+                          "n": [47, 46, 72, 70]}).to_excel(writer, sheet_name="Table 1", index=False)
+            pd.DataFrame([["Notes"], ["Figure 2: signal over time, arbitrary units."]]).to_excel(
+                writer, sheet_name="Notes", index=False, header=False)
+
+    def test_workbook_in_a_small_zip_gets_every_data_sheet(self):  # read like a loose workbook
+        import io
+        from crawlers.invenio.transformer import profile_archive
+        book, single = io.BytesIO(), io.BytesIO()
+        self.write_figures_workbook(book)
+        pd.DataFrame({"site": ["a", "b", "c"], "depth": [1.5, 2.0, 2.5]}).to_excel(single, index=False)
+        path = Path(self.tmp.name) / "figs.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("data/figures.xlsx", book.getvalue())
+            archive.writestr("data/sites.xlsx", single.getvalue())
+        records = profile_archive(path, {"dataset_id": f"{DOMAIN}:r:figs", "file_key": "figs.zip"})
+        by_key = {r["source_record"]["file_key"]: r for r in records}
+        self.assertEqual(sorted(by_key), ["figs.zip/data/figures.xlsx#Figure 2b ... Figure 2c",
+                                          "figs.zip/data/figures.xlsx#Table 1", "figs.zip/data/sites.xlsx"])
+        self.assertEqual(by_key["figs.zip/data/figures.xlsx#Figure 2b ... Figure 2c"]["profiler_metadata"]["nb_rows"], 12)
+        self.assertEqual(by_key["figs.zip/data/sites.xlsx"]["id"], member_dataset_id(f"{DOMAIN}:r:figs", "data/sites.xlsx"))
+        for record in records:  # all hang off the zip, so a re-run removes datasets that disappeared
+            self.assertEqual(record["archive_dataset_id"], f"{DOMAIN}:r:figs")
+            self.assertEqual(record["source_record"]["archive"]["file_key"], "figs.zip")
+
+    def test_workbook_member_of_a_large_zip_gets_every_data_sheet(self):
+        import asyncio
+        import io
+        from unittest import mock
+        import crawlers.invenio.transformer as transformer
+        book = io.BytesIO()
+        self.write_figures_workbook(book)
+        path = Path(self.tmp.name) / "big.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("data/figures.xlsx", book.getvalue())
+        archive_id = f"{DOMAIN}:r:big"
+        job = {"dataset_id": member_dataset_id(archive_id, "data/figures.xlsx"), "file_key": "big.zip/data/figures.xlsx",
+               "file_extension": "xlsx", "file_url": "https://x/big.zip", "zip_member": "data/figures.xlsx",
+               "archive": {"dataset_id": archive_id, "file_key": "big.zip", "url": str(path),
+                           "size": path.stat().st_size, "tabular_members": 1}}
+        self.assertTrue(transformer.is_workbook_job(job))
+        with mock.patch.object(transformer, "open_remote_zip", lambda url, size: zipfile.ZipFile(url)):
+            records = asyncio.run(transformer.build_workbook_records(job))
+        self.assertEqual(sorted(r["source_record"]["file_key"] for r in records),
+                         ["big.zip/data/figures.xlsx#Figure 2b ... Figure 2c", "big.zip/data/figures.xlsx#Table 1"])
+        for record in records:  # linked to the member job (its re-run removes what disappeared)
+            self.assertEqual(record["archive_dataset_id"], job["dataset_id"])
+            self.assertTrue(record["id"].startswith(job["dataset_id"] + ":"))
+            self.assertEqual(record["source_record"]["archive"]["member"], "data/figures.xlsx")
+        with mock.patch.object(transformer, "MAX_SPREADSHEET_BYTES", 10), \
+                mock.patch.object(transformer, "open_remote_zip", lambda url, size: zipfile.ZipFile(url)):
+            [blank] = asyncio.run(transformer.build_workbook_records(job))  # over the cap: final, says why
+        self.assertEqual(blank["id"], job["dataset_id"])
+        self.assertTrue(blank["errors"][0].startswith("not profiled: member is larger"))
+
+    def test_one_sheet_per_year_is_one_dataset(self):  # UAE Open Data: sheets 01, 02 with 01_MOT_M, 02_MOT_M
+        from crawlers.invenio.transformer import profile_workbook_file
+        path = Path(self.tmp.name) / "causes.xlsx"
+        emirates = ["Abu Dhabi", "Dubai", "Sharjah", "Ajman"]
+        with pd.ExcelWriter(path) as writer:
+            for year in ("01", "02"):
+                pd.DataFrame({"emirate_en": emirates, "ID": range(1, 5), f"{year}_MOT_M": [10, 20, 30, 40],
+                              f"{year}_MOT_F": [1, 2, 3, 4]}).to_excel(writer, sheet_name=year, index=False)
+            # same columns in another order: one dataset, columns lined up by name
+            pd.DataFrame({"year": [2001, 2002], "value": [5, 6], "emirate": ["Dubai", "Ajman"]}).to_excel(
+                writer, sheet_name="original01-03", index=False)
+            pd.DataFrame({"year": [2005, 2007], "emirate": ["Sharjah", "Dubai"], "value": [7, 8]}).to_excel(
+                writer, sheet_name="original0507", index=False)
+            # numbered columns within one sheet are real columns, not a period
+            pd.DataFrame({"emirate_en": emirates, "05_value": [1, 2, 3, 4], "06_value": [5, 6, 7, 8]}).to_excel(
+                writer, sheet_name="edited", index=False)
+        records = profile_workbook_file(path, "xlsx", {"dataset_id": "wb:y", "file_key": path.name})
+        by_key = {r["source_record"]["file_key"]: r for r in records}
+        self.assertEqual(sorted(by_key), ["causes.xlsx#01 ... 02", "causes.xlsx#edited",
+                                          "causes.xlsx#original01-03 ... original0507"])
+        years = by_key["causes.xlsx#01 ... 02"]["profiler_metadata"]
+        self.assertEqual([c["name"] for c in years["columns"]], ["emirate_en", "ID", "MOT_M", "MOT_F", "sheet"])
+        self.assertEqual(years["nb_rows"], 8)
+        original = by_key["causes.xlsx#original01-03 ... original0507"]["profiler_metadata"]
+        self.assertEqual([c["name"] for c in original["columns"]], ["year", "value", "emirate"])
+        value = next(c for c in original["columns"] if c["name"] == "value")
+        self.assertEqual(value["structural_type"], "http://schema.org/Integer")  # 7, 8 lined up, not "Sharjah"
+        self.assertEqual([c["name"] for c in by_key["causes.xlsx#edited"]["profiler_metadata"]["columns"]],
+                         ["emirate_en", "05_value", "06_value"])
+
+    def test_sheet_named_documentation_is_documentation(self):  # UAE Open Data: original / edited / documentation
+        from crawlers.invenio.transformer import detect_regions
+        codebook = [["emirate_en", "Name of the Emirate in English"]] + [[f"field_{i}", f"what field {i} holds"] for i in range(8)]
+        self.assertEqual(detect_regions(codebook, "documentation", "farms.xlsx")["kind"], "doc")
+
+    def test_group_of_workbooks_reads_every_data_sheet(self):  # one schema per dataset, like database tables
+        import io
+        from crawlers.invenio.crawler import archive_member_entries, group_job
+        from crawlers.invenio.transformer import profile_member_group
+        path = Path(self.tmp.name) / "runs.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            for i in range(4):
+                book = io.BytesIO()
+                self.write_figures_workbook(book)
+                archive.writestr(f"run_{i}.xlsx", book.getvalue())
+        entry = {"dataset_id": f"{DOMAIN}:wb-rec:runs", "file_key": "runs.zip", "file_extension": "zip",
+                 "file_size": path.stat().st_size, "file_url": str(path), "record": {"title": "Runs"}}
+        with zipfile.ZipFile(path) as archive:
+            members = archive_member_entries(entry, archive)
+        records = profile_member_group(group_job("run_#.xlsx", members), opener=lambda url, size: zipfile.ZipFile(url))
+        self.assertEqual(sorted([c["name"] for c in r["profiler_metadata"]["columns"]] for r in records),
+                         [["strain", "lifespan", "n"], ["time", "signal"]])
+        figures = next(r for r in records if r["profiler_metadata"]["columns"][0]["name"] == "time")
+        self.assertEqual(figures["profiler_metadata"]["nb_rows"], 4 * 12)  # both sheets of every run
+
     def test_utf16_csv_is_read(self):  # Windows "Unicode text" exports
         from crawlers.invenio.transformer import normalize_table
         path = Path(self.tmp.name) / "utf16.csv"
@@ -1137,6 +1329,15 @@ class DatabasePruneTests(unittest.TestCase):
                    {"id": "d:r2:f1:bbb", "archive_dataset_id": "d:r2:f1"},
                    {"id": "d:r3:gone:ccc", "archive_dataset_id": "d:r3:gone"}]
         self.assertEqual(stale_doc_ids(indexed, discovered), ["d:r3:gone:ccc"])
+
+    def test_workbook_datasets_are_not_stale(self):  # a workbook's per-dataset docs hang off its job's id
+        from crawlers.invenio.crawler import stale_doc_ids
+        discovered = [{"dataset_id": "d:r:wb", "file_extension": "xlsx"},
+                      {"dataset_id": "d:r:z:m", "file_extension": "xlsx", "zip_member": "m.xlsx"}]  # in a large zip
+        indexed = [{"id": "d:r:wb"}, {"id": "d:r:wb:aaa", "archive_dataset_id": "d:r:wb"},
+                   {"id": "d:r:z:m:ccc", "archive_dataset_id": "d:r:z:m"},
+                   {"id": "d:r9:old:bbb", "archive_dataset_id": "d:r9:old"}]
+        self.assertEqual(stale_doc_ids(indexed, discovered), ["d:r9:old:bbb"])
 
 
 class TooLargeDatabaseTests(unittest.TestCase):

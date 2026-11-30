@@ -56,6 +56,7 @@ from crawlers.invenio.formats import (DATABASE_EXTENSIONS, READERS, database_tab
                                       spectrum_xy,
                                       tiff_bbox, tiff_epsg, to_lonlat, TIFF_EXTENSIONS)
 from crawlers.invenio.http import async_client
+from crawlers.invenio import regions
 from crawlers.socrata.transformer import (
     SampleStats,
     _merge_profiler_output,
@@ -126,6 +127,9 @@ class Table:
     geo_bbox: list[float] | None = None  # from GeoParquet metadata or a shapefile/GeoJSON extent
     value_labels: dict[str, dict[str, str]] | None = None  # stored in the file (Stata)
     geometry_type: str | None = None
+    units: dict[str, str] | None = None  # column -> unit, from the header rows under the names
+    region: dict[str, Any] | None = None  # where the table sits in its sheet (crawlers.invenio.regions)
+    documentation: list[tuple[str, bytes]] | None = None  # ReadMe / codebook sheets of the same workbook
 
     def stats(self) -> SampleStats:
         return SampleStats(sample_path=self.path, bytes_written=self.bytes, newline_count=self.rows,
@@ -196,6 +200,153 @@ def _write_table(header: list[str], records, out: Path) -> Table:
             count += 1
     return Table(path=out, headers=[str(h) for h in header], head_rows=head_rows, total_columns=len(header),
                  rows=count, bytes=out.stat().st_size)
+
+
+# Rows of a sheet the region detector reads; the table itself is then streamed whole.
+REGION_SCAN_ROWS = 200
+
+
+def _cell(v: Any) -> str:
+    return "" if v is None or (isinstance(v, float) and v != v) else str(v)
+
+
+def _part_header(rows: list[list[str]], part: dict[str, Any]) -> tuple[list[str], dict[str, str]]:
+    """Column names from the part's name row (column_1... for a table with no header) and units
+    from the header rows under it ("nm", "%"), kept as column metadata, never as data."""
+    cols = _part_cols(part)
+    get = lambda r, c: _cell(rows[r][c]).strip() if r < len(rows) and c < len(rows[r]) else ""
+    if part.get("name_row") is None:
+        return [f"column_{i + 1}" for i in range(len(cols))], {}
+    names = [get(part["name_row"], c) for c in cols]
+    units = {}
+    for i, c in enumerate(cols):
+        unit = " ".join(v for v in (get(r, c) for r in part.get("unit_rows") or []) if v)
+        if names[i] and any(ch.isalnum() or ch == "%" for ch in unit):  # not a bare "-"
+            units[_clean_name(names[i])] = unit
+    return names, units
+
+
+def _part_cols(part: dict[str, Any]) -> list[int]:
+    """The part's columns: its range, or its list when empty columns between were dropped."""
+    return part.get("col_list") or list(range(part["cols"][0], part["cols"][1] + 1))
+
+
+def _part_rows(rows, part: dict[str, Any], first_row: int = 0):
+    """The part's data rows (under its header, within its columns); `rows` may be a stream that
+    starts at sheet row `first_row`. A part whose end wasn't seen runs to the end of the sheet."""
+    cols = _part_cols(part)
+    start = max(part.get("header_rows") or [part["rows"][0] - 1]) + 1
+    end = part["rows"][1]
+    skip = set(part.get("caption_rows") or [])
+    for i, row in enumerate(rows, first_row):
+        if i < start or i in skip:
+            continue
+        if end is not None and i > end:
+            break
+        yield [_cell(row[c]) if c < len(row) else "" for c in cols]
+
+
+def _sheet_rows(frame: pd.DataFrame) -> list[list[str]]:
+    return [[_cell(v) for v in r] for r in frame.itertuples(index=False, name=None)]
+
+
+def _doc_bytes(name: str, rows: list[list[str]]) -> tuple[str, bytes]:
+    """A ReadMe / codebook sheet as a CSV document for the documentation path (value labels)."""
+    buf = io.StringIO()
+    csv.writer(buf).writerows(rows)
+    return f"{name}.csv", buf.getvalue().encode("utf-8")
+
+
+def detect_regions(rows: list[list[str]], sheet: str = "", file_name: str = "") -> dict[str, Any]:
+    """regions.detect on the first REGION_SCAN_ROWS rows; on any failure, the density rule's header
+    (b0b8d42) over the whole sheet."""
+    head = rows[:REGION_SCAN_ROWS]
+    try:
+        return regions.detect(head, sheet, file_name)
+    except Exception as exc:  # the detector never breaks ingestion
+        LOGGER.warning("Region detection failed on %s %s: %r; using the header-density rule", file_name, sheet, exc)
+        start = header_row(head)
+        width = max((len(r) for r in head), default=1)
+        return {"kind": "data", "skipped_small": 0, "fallback": True, "tables": [
+            {"rows": [start, None], "cols": [0, max(0, width - 1)], "header_rows": [start], "name_row": start,
+             "unit_rows": [], "group_rows": [], "caption_rows": list(range(start)), "group": None, "dataset": True}]}
+
+
+def region_summary(result: dict[str, Any], parts: list[dict[str, Any]], rows: list[list[str]],
+                   sheet: str | None = None, sheets: int | None = None) -> dict[str, Any]:
+    """What the profile says about where its table came from: sheet, region, parts, caption,
+    and the small tables next to it that weren't profiled."""
+    first = parts[0]
+    captions = []
+    for part in parts:
+        for r in part.get("caption_rows") or []:
+            text = " ".join(_cell(v).strip() for v in rows[r][part["cols"][0]:part["cols"][1] + 1] if _cell(v).strip()) \
+                if r < len(rows) else ""
+            if text and text not in captions:
+                captions.append(text)
+    others = sum(1 for t in result["tables"] if t.get("dataset")) - len(parts)
+    summary = {"rows": first["rows"], "cols": first["cols"], "header_rows": first.get("header_rows") or [],
+               "parts": len(parts), "caption": " | ".join(captions)[:500],
+               "small_tables_skipped": result.get("skipped_small", 0), "other_tables": max(0, others)}
+    if sheet is not None:
+        summary.update(sheet=sheet, sheets=sheets)
+    if result.get("fallback"):
+        summary["fallback"] = "header density rule"
+    return summary
+
+
+def main_parts(result: dict[str, Any], any_kind: bool = False) -> list[dict[str, Any]]:
+    """The sheet's main dataset: its biggest table, or every part of its biggest same-schema group.
+    any_kind: on a documentation sheet too (a workbook that is only a codebook is still indexed)."""
+    tables = [t for t in result["tables"] if t.get("dataset") or (any_kind and t.get("kind") == "table")]
+    if not tables:
+        return []
+    first = tables[0]
+    if first.get("group") is None:
+        return [first]
+    return [t for t in tables if t.get("group") == first["group"]]
+
+
+def sheet_datasets(result: dict[str, Any]) -> list[list[dict[str, Any]]]:
+    """Every dataset of a sheet, main first: a table, or the parts of a same-schema group."""
+    out, groups = [], {}
+    for t in result["tables"]:
+        if not t.get("dataset"):
+            continue
+        if t.get("group") is None:
+            out.append([t])
+        elif t["group"] in groups:
+            groups[t["group"]].append(t)
+        else:
+            groups[t["group"]] = [t]
+            out.append(groups[t["group"]])
+    return out
+
+
+def _write_parts(sources: list[tuple[Any, dict[str, Any]]], out: Path, head: list[list[str]] | None = None,
+                 names: list[str] | None = None, orders: list[list[int]] | None = None,
+                 tags: list[str] | None = None) -> Table:
+    """Write a dataset (one table, or same-schema parts one after another) as the normalized table.
+    `sources` pairs each part with its sheet's rows, or with a callable that reopens the file's rows
+    (then `head`, the file's first rows, gives the header). `names` replaces the first part's column
+    names, `orders` puts each part's columns in the first part's order, and `tags` adds a "sheet"
+    column saying which part each row came from (workbook_datasets)."""
+    rows0, part0 = sources[0]
+    first, units = _part_header(rows0 if isinstance(rows0, list) else head or [], part0)
+    if names is not None:
+        units = {_clean_name(n): units[_clean_name(f)] for n, f in zip(names, first) if _clean_name(f) in units}
+    names = names or first
+
+    def records():
+        for i, (rows, part) in enumerate(sources):
+            for row in _part_rows(rows if isinstance(rows, list) else rows(), part):
+                if orders:
+                    row = [row[j] for j in orders[i]]
+                yield row + [tags[i]] if tags else row
+
+    table = _write_table(names + (["sheet"] if tags else []), records(), out)
+    table.units = units or None
+    return table
 
 
 ENCODING_SAMPLE_BYTES = 4 * 1024 * 1024
@@ -280,9 +431,10 @@ def geoparquet_bbox(schema_metadata: dict | None) -> list[float] | None:
     return bbox if bbox and _valid_bbox(bbox) else None
 
 
-def normalize_table(raw: Path, extension: str) -> Table:
-    """Normalize a whole delimited file (plain or .gz), a Parquet file, or the first
-    non-empty sheet of a workbook."""
+def normalize_table(raw: Path, extension: str, name: str = "") -> Table:
+    """Normalize a whole delimited file (plain or .gz), a Parquet file, or the first data sheet of a
+    workbook. Delimited files and sheets keep only their main table (crawlers.invenio.regions).
+    Workbooks with 2+ data sheets, loose or in zips, take profile_workbook instead."""
     out = Path(tempfile.NamedTemporaryFile(delete=False, suffix=".csv").name)
     if extension in READERS:  # shapefile, GeoJSON, Stata (crawlers/invenio/formats.py)
         read = READERS[extension](raw)
@@ -298,32 +450,59 @@ def normalize_table(raw: Path, extension: str) -> Table:
         table.geo_bbox = geoparquet_bbox(schema.metadata)
         return table
     if extension in SPREADSHEET_EXTENSIONS:
-        # Workbooks often start with a title or notes sheet and keep the data on a
-        # later one (CaltechDATA), so empty sheets are skipped.
-        engine = "openpyxl" if extension == "xlsx" else "xlrd"
-        workbook = pd.ExcelFile(raw, engine=engine)
-        rows: list[list[str]] = []
-        for sheet in workbook.sheet_names:
-            frame = workbook.parse(sheet, dtype=str, header=None).fillna("")
-            rows = [list(r) for r in frame.itertuples(index=False, name=None)]
-            if any(_filled(r) for r in rows):
-                break
-        if not rows:
+        # Workbooks often start with a title, ReadMe or codebook sheet and keep the data on a
+        # later one (CaltechDATA): the first data sheet is profiled, the doc sheets become its
+        # documentation. Workbooks with 2+ data sheets take profile_workbook instead (one job).
+        sheets = workbook_sheets(raw, extension, name)
+        data = [s for s in sheets if s[2]["kind"] == "data"]
+        docs_only = not data
+        data = data or [s for s in sheets if s[2]["tables"]]  # only a codebook: index it, as before
+        if not data:
             return _write_table([], [], out)
-        start = header_row(rows)
-        return _write_table(rows[start], rows[start + 1:], out)
+        sheet, rows, result = data[0]
+        parts = main_parts(result, any_kind=docs_only)
+        if not parts:
+            return _write_table([], [], out)
+        table = _write_parts([(rows, p) for p in parts], out)
+        table.region = region_summary(result, parts, rows, sheet, len(sheets))
+        table.documentation = [_doc_bytes(f"{name}#{s}", r) for s, r, res in sheets
+                               if res["kind"] == "doc" and s != sheet] or None
+        return table
     if extension in DATABASE_EXTENSIONS:
         raise NotTabular("a database: its tables are profiled one by one, not the file as text")
     require_text(raw, extension)
     separator = detect_separator(raw, extension)
     # utf-8-sig drops a BOM; undecodable bytes (Windows-1252 uploads) are replaced.
     with _open_text(raw, extension) as fh:
-        reader = csv.reader(fh, delimiter=separator)
-        head = list(itertools.islice(reader, HEADER_SCAN_ROWS))
-        if not head:
-            return _write_table([], [], out)
+        head = list(itertools.islice(csv.reader(fh, delimiter=separator), REGION_SCAN_ROWS))
+    if not head:
+        return _write_table([], [], out)
+    result = detect_regions(head, "", name)
+    parts = main_parts(result)
+    if not parts:  # nothing but text: read it as before, from its header row
         start = header_row(head)
-        return _write_table(head[start], itertools.chain(head[start + 1:], reader), out)
+        parts = [{"rows": [start, None], "cols": [0, max(len(r) for r in head) - 1], "header_rows": [start],
+                  "name_row": start, "unit_rows": [], "caption_rows": []}]
+
+    def reopen():
+        with _open_text(raw, extension) as fh:
+            yield from csv.reader(fh, delimiter=separator)
+
+    table = _write_parts([(reopen, p) for p in parts], out, head)
+    table.region = region_summary(result, parts, head)
+    return table
+
+
+def workbook_sheets(raw: Path, extension: str, name: str = "") -> list[tuple[str, list[list[str]], dict[str, Any]]]:
+    """(sheet name, rows, regions) for every non-empty sheet of a workbook, in order."""
+    frames = pd.read_excel(raw, sheet_name=None, dtype=str, header=None,
+                           engine="openpyxl" if extension == "xlsx" else "xlrd")
+    sheets = []
+    for sheet, frame in frames.items():
+        rows = _sheet_rows(frame)
+        if any(_filled(r) for r in rows):
+            sheets.append((str(sheet), rows, detect_regions(rows, str(sheet), name)))
+    return sheets
 
 
 def require_text(raw: Path, extension: str) -> None:
@@ -353,7 +532,7 @@ def copy_capped(source, out: Path, limit: int) -> Path:
 
 def load_local_table(path: Path, extension: str) -> Table:
     """Normalize a local file for profiling (tests, benchmarks)."""
-    return normalize_table(Path(path), extension)
+    return normalize_table(Path(path), extension, Path(path).name)
 
 
 def detect_separator(path: Path, extension: str) -> str:
@@ -405,6 +584,18 @@ async def build_invenio_record(
         return await asyncio.to_thread(profile_remote_tiff, dataset_meta)
 
     extension = dataset_meta.get("file_extension") or ""
+    raw = await download_file(dataset_meta, extension, http_timeout_seconds)
+    try:
+        # Normalizing and profiling are CPU-bound and synchronous; run them off the event
+        # loop so the worker's other jobs keep downloading instead of timing out.
+        async with PROFILER_SLOTS:
+            return await asyncio.to_thread(profile_raw_file, raw, extension, dataset_meta)
+    finally:
+        raw.unlink(missing_ok=True)
+
+
+async def download_file(dataset_meta: dict[str, Any], extension: str, http_timeout_seconds: float = 30.0) -> Path:
+    """Download a record's file to a temporary path, refusing it past the size cap."""
     limit = MAX_SPREADSHEET_BYTES if extension in SPREADSHEET_EXTENSIONS else MAX_FILE_BYTES
     raw = Path(tempfile.NamedTemporaryFile(delete=False, suffix=f".{extension}").name)
     try:
@@ -418,12 +609,159 @@ async def build_invenio_record(
                         if written > limit:
                             raise TooLarge(f"file is larger than the {limit}-byte limit")
                         fh.write(chunk)
-        # Normalizing and profiling are CPU-bound and synchronous; run them off the event
-        # loop so the worker's other jobs keep downloading instead of timing out.
+    except BaseException:
+        raw.unlink(missing_ok=True)
+        raise
+    return raw
+
+
+def is_workbook_job(dataset_meta: dict[str, Any]) -> bool:
+    """A workbook, loose or a member of a large zip: routed like a database (one job, maybe several
+    records), since only the file shows whether it holds one data sheet or many."""
+    return (dataset_meta.get("file_extension") in SPREADSHEET_EXTENSIONS and bool(dataset_meta.get("file_url"))
+            and not dataset_meta.get("member_group"))
+
+
+async def build_workbook_records(dataset_meta: dict[str, Any], http_timeout_seconds: float = 30.0,
+                                 **_unused) -> list[dict[str, Any]]:
+    """A workbook: one record from its data sheet (the normal path), or, with 2+ data sheets,
+    one record per dataset (profile_workbook). A download failure raises (the job is retried)."""
+    extension = dataset_meta.get("file_extension") or "xlsx"
+    if dataset_meta.get("zip_member"):
+        try:
+            async with PROFILER_SLOTS:
+                return await asyncio.to_thread(profile_remote_workbook_member, dataset_meta)
+        except Unprofilable as exc:  # over the cap or not a workbook: final, like a database member
+            return [too_large_database_record(dataset_meta, str(exc))]
+    try:
+        raw = await download_file(dataset_meta, extension, http_timeout_seconds)
+    except TooLarge as exc:
+        return [too_large_database_record(dataset_meta, str(exc))]
+    try:
         async with PROFILER_SLOTS:
-            return await asyncio.to_thread(profile_raw_file, raw, extension, dataset_meta)
+            return await asyncio.to_thread(profile_workbook_file, raw, extension, dataset_meta)
+    except Exception as exc:  # unreadable workbook: findable through the record's metadata
+        LOGGER.warning("Workbook %s not profiled: %r", dataset_meta.get("dataset_id"), exc)
+        return [too_large_database_record(dataset_meta, repr(exc))]
     finally:
         raw.unlink(missing_ok=True)
+
+
+def profile_workbook_file(raw: Path, extension: str, dataset_meta: dict[str, Any]) -> list[dict[str, Any]]:
+    """Detect first, then pick the path: at most one data sheet is the normal single-table path
+    (that sheet's main table, wherever the sheet is), 2+ data sheets go to profile_workbook."""
+    sheets = workbook_sheets(raw, extension, dataset_meta.get("file_key", ""))
+    if data_sheet_count(sheets) <= 1:
+        return [profile_raw_file(raw, extension, dataset_meta)]
+    return profile_workbook(sheets, dataset_meta)
+
+
+PERIOD_TOKEN = re.compile(r"(?:^|(?<=_))(\d{1,4})(?:_|$)")
+
+
+def _schema_names(names: list[str]) -> list[str]:
+    """Column names as they compare across sheets: without the period token that every numbered
+    column shares ("01_MOT_M" -> "MOT_M" on sheet 01, "MOT_M" on sheet 02: one sheet per year).
+    Unchanged when the numbers differ within the sheet (05_No_Farms, 06_No_Farms: real columns)."""
+    tokens = {m.group(1) for n in names for m in [PERIOD_TOKEN.search(n.strip())] if m}
+    if len(tokens) != 1 or sum(1 for n in names if PERIOD_TOKEN.search(n.strip())) * 2 < len(names):
+        return names
+    stripped = [PERIOD_TOKEN.sub("", n.strip(), count=1) or n for n in names]
+    return stripped if len({n.casefold() for n in stripped}) == len(stripped) else names
+
+
+def workbook_datasets(sheets: list[tuple[str, list[list[str]], dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Every dataset on a workbook's data sheets. Datasets with the same columns, on one sheet or
+    across sheets (Figure 2b ... 2f), are one dataset with parts, so a workbook doesn't flood search
+    with near-identical results. Same columns in another order, or one sheet per year whose names
+    carry the year ("01_MOT_M", "02_MOT_M"), are the same dataset too: their parts are written in the
+    first part's column order, and a "sheet" column keeps each row's year when the names had it."""
+    datasets, by_schema = [], {}
+    for sheet, rows, result in sheets:
+        if result["kind"] != "data":
+            continue
+        for parts in sheet_datasets(result):
+            raw = _part_header(rows, parts[0])[0]
+            names = _schema_names(raw)
+            folded = [n.strip().casefold() for n in names]
+            unique = len(set(folded)) == len(folded)
+            schema = None if parts[0].get("name_row") is None or len(folded) < 2 else \
+                tuple(sorted(folded)) if unique else ("in order",) + tuple(folded)
+            entry = by_schema.get(schema) if schema else None
+            if entry is None:
+                entry = {"parts": [], "result": result, "rows": rows, "names": names, "folded": folded,
+                         "orders": [], "renamed": False}
+                datasets.append(entry)
+                if schema:
+                    by_schema[schema] = entry
+            order = [folded.index(n) for n in entry["folded"]] if unique else list(range(len(folded)))
+            entry["renamed"] |= names != raw
+            entry["orders"] += [order] * len(parts)
+            entry["parts"] += [(sheet, rows, p) for p in parts]
+    for entry in datasets:
+        entry["sheets"] = list(dict.fromkeys(sheet for sheet, _, _ in entry["parts"]))
+        names = entry["sheets"]
+        entry["label"] = names[0] if len(names) == 1 else f"{names[0]} ... {names[-1]}"
+    return datasets
+
+
+def workbook_table(entry: dict[str, Any], sheets: list[tuple[str, list[list[str]], dict[str, Any]]],
+                   docs: list[tuple[str, bytes]]) -> Table:
+    """One workbook dataset (workbook_datasets) as the normalized table."""
+    out = Path(tempfile.NamedTemporaryFile(delete=False, suffix=".csv").name)
+    reordered = any(order != sorted(order) for order in entry["orders"])
+    tagged = entry["renamed"] and len(entry["sheets"]) > 1
+    try:
+        table = _write_parts([(rows, p) for _, rows, p in entry["parts"]], out,
+                             names=entry["names"] if tagged else None,
+                             orders=entry["orders"] if reordered else None,
+                             tags=[sheet for sheet, _, _ in entry["parts"]] if tagged else None)
+    except BaseException:
+        out.unlink(missing_ok=True)
+        raise
+    table.region = region_summary(entry["result"], [p for _, _, p in entry["parts"]], entry["rows"],
+                                  entry["label"], len(sheets))
+    table.documentation = docs or None
+    return table
+
+
+def workbook_docs(sheets: list[tuple[str, list[list[str]], dict[str, Any]]], key: str) -> list[tuple[str, bytes]]:
+    """ReadMe and codebook sheets as documentation (value labels); they aren't indexed themselves."""
+    return [_doc_bytes(f"{key}#{s}", r) for s, r, res in sheets if res["kind"] == "doc"]
+
+
+def data_sheet_count(sheets: list[tuple[str, list[list[str]], dict[str, Any]]]) -> int:
+    return sum(1 for _, _, res in sheets if res["kind"] == "data")
+
+
+def profile_workbook(sheets: list[tuple[str, list[list[str]], dict[str, Any]]],
+                     dataset_meta: dict[str, Any]) -> list[dict[str, Any]]:
+    """A workbook with 2+ data sheets: one record per dataset (workbook_datasets), linked to the
+    workbook. ReadMe and codebook sheets are every record's documentation."""
+    workbook_id, key = dataset_meta["dataset_id"], dataset_meta.get("file_key", "")
+    docs = workbook_docs(sheets, key)
+    records = []
+    for entry in workbook_datasets(sheets):
+        table = None
+        try:
+            table = workbook_table(entry, sheets, docs)
+            first = entry["parts"][0][2]
+            digest = hashlib.sha1(f"{entry['sheets']}|{first['rows']}|{first['cols']}".encode()).hexdigest()[:12]
+            meta = {**dataset_meta, "dataset_id": f"{workbook_id}:{digest}", "file_key": f"{key}#{entry['label']}"}
+            headers, rows, output, errors = profile_table(table)
+            record = assemble_record(meta, table, headers, rows, output, errors)
+            record["archive_dataset_id"] = workbook_id
+            record["source_record"]["workbook"] = {
+                "file_key": key, "sheets": entry["sheets"], "data_sheets": data_sheet_count(sheets),
+                "doc_sheets": len(docs),
+                "parts": [{"sheet": sheet, "rows": p["rows"], "cols": p["cols"]} for sheet, _, p in entry["parts"]][:100]}
+            records.append(record)
+        except Exception as exc:
+            LOGGER.warning("Skipping %s in workbook %s: %r", entry["label"], key, exc)
+        finally:
+            if table is not None:
+                table.path.unlink(missing_ok=True)
+    return records
 
 
 def profile_remote_tiff(dataset_meta: dict[str, Any]) -> dict[str, Any]:
@@ -651,7 +989,7 @@ def profile_spectra(headers: list[tuple[str, dict[str, str]]], dataset_meta: dic
 
 
 def profile_raw_file(raw: Path, extension: str, dataset_meta: dict[str, Any]) -> dict[str, Any]:
-    table = normalize_table(raw, extension)
+    table = normalize_table(raw, extension, dataset_meta.get("file_key", ""))
     try:
         headers, rows, output, errors = profile_table(table)
         return assemble_record(dataset_meta, table, headers, rows, output, errors)
@@ -719,7 +1057,8 @@ def assemble_record(dataset_meta: dict[str, Any], table: Table, headers: list[st
     try:  # documentation never breaks profiling
         documented = {c: {"labels": labels, "source": "value labels in the file"}
                       for c, labels in (table.value_labels or {}).items()}
-        for column, found in value_labels(documentation_for(dataset_meta), headers).items():
+        docs = documentation_for(dataset_meta) + list(table.documentation or [])
+        for column, found in value_labels(docs, headers).items():
             documented.setdefault(column, found)
         if documented:
             apply_value_labels(profiler_output, documented)
@@ -728,8 +1067,13 @@ def assemble_record(dataset_meta: dict[str, Any], table: Table, headers: list[st
     mark_identifier_columns(profiler_output, rows)
     # Search reads attribute_keywords, not the nested columns: value labels ("Widowed")
     # and identifier schemes ("ISBN") only become searchable once they're in it.
+    for column in profiler_output.get("columns") or []:  # units from the header rows under the names
+        if isinstance(column, dict) and (table.units or {}).get(column.get("name")):
+            column["unit"] = table.units[column["name"]]
     terms = [t for c in profiler_output.get("columns") or []
-             for t in (c.get("value_labels_text"), c.get("identifier_scheme")) if t]
+             for t in (c.get("value_labels_text"), c.get("identifier_scheme"), c.get("unit")) if t]
+    if table.region and table.region.get("caption"):
+        terms.append(table.region["caption"])  # "Table S1: binding affinities" stays searchable
     if terms:
         profiler_output["attribute_keywords"] = list(profiler_output.get("attribute_keywords") or headers) + terms
     profiler_metadata = _merge_profiler_output(profiler_output, table.stats(), inferred_bbox, fallback_bbox=None)
@@ -754,7 +1098,8 @@ def assemble_record(dataset_meta: dict[str, Any], table: Table, headers: list[st
         "publisher": source_record.get("publisher", ""),
         "download_url": dataset_meta.get("file_url"),
         "landing_url": source_record.get("landing_url"),
-        "source_record": {**source_record, "file_key": file_key, "file_size": dataset_meta.get("file_size")},
+        "source_record": {**source_record, "file_key": file_key, "file_size": dataset_meta.get("file_size"),
+                          **({"regions": table.region} if table.region else {})},
         "sample": build_sample_csv(headers, rows),
         "types": profiler_metadata.get("types", []),
         "temporal_coverage": {"start": temporal_start, "end": temporal_end},
@@ -776,7 +1121,7 @@ def member_table(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> tuple[Table
     """Extract one member (whole, within the size caps) and normalize it."""
     raw = _extract_member(archive, info)
     try:
-        return normalize_table(raw, member_extension(info.filename)), member_extension(info.filename)
+        return normalize_table(raw, member_extension(info.filename), info.filename), member_extension(info.filename)
     finally:
         shutil.rmtree(raw.parent, ignore_errors=True)
 
@@ -794,6 +1139,38 @@ def member_record(dataset_meta: dict[str, Any], archive_id: str, archive_key: st
     record["archive_dataset_id"] = archive_id
     record["source_record"]["archive"] = {"file_key": archive_key, "member": info.filename, **totals}
     return record
+
+
+def workbook_member_records(dataset_meta: dict[str, Any], archive_id: str, archive_key: str, archive: zipfile.ZipFile,
+                            info: zipfile.ZipInfo, totals: dict[str, int], parent_id: str) -> list[dict[str, Any]]:
+    """A workbook inside a zip, read like a loose one: its data sheet through the member path, or,
+    with 2+ data sheets, one record per dataset (profile_workbook), linked to `parent_id` (the job
+    that makes them, so a re-run removes datasets that disappeared)."""
+    raw = _extract_member(archive, info)
+    try:
+        ext = member_extension(info.filename)
+        sheets = workbook_sheets(raw, ext, info.filename)
+        if data_sheet_count(sheets) <= 1:
+            table = normalize_table(raw, ext, info.filename)
+            return [member_record(dataset_meta, archive_id, archive_key, info, table, ext, totals)]
+        meta = {**dataset_meta, "dataset_id": member_dataset_id(archive_id, info.filename),
+                "file_key": f"{archive_key}/{info.filename}", "file_extension": ext, "file_size": info.file_size}
+        records = profile_workbook(sheets, meta)
+        for record in records:
+            record["archive_dataset_id"] = parent_id
+            record["source_record"]["archive"] = {"file_key": archive_key, "member": info.filename, **totals}
+        return records
+    finally:
+        shutil.rmtree(raw.parent, ignore_errors=True)
+
+
+def profile_remote_workbook_member(dataset_meta: dict[str, Any]) -> list[dict[str, Any]]:
+    """A workbook member of a large zip, read in place (only that member's bytes)."""
+    archive = dataset_meta["archive"]
+    with open_remote_zip(archive["url"], archive["size"]) as zf:
+        info = zf.getinfo(dataset_meta["zip_member"])
+        return workbook_member_records(dataset_meta, archive["dataset_id"], archive["file_key"], zf, info,
+                                       {"tabular_members": archive["tabular_members"]}, dataset_meta["dataset_id"])
 
 
 def profile_archive(path: Path, dataset_meta: dict[str, Any], *_unused) -> list[dict[str, Any]]:
@@ -817,6 +1194,10 @@ def profile_archive(path: Path, dataset_meta: dict[str, Any], *_unused) -> list[
                                                     f"{archive_key}/{info.filename}", archive_id)
                     finally:
                         shutil.rmtree(raw.parent, ignore_errors=True)
+                    continue
+                if member_extension(info.filename) in SPREADSHEET_EXTENSIONS:
+                    records += workbook_member_records(dataset_meta, archive_id, archive_key, archive, info,
+                                                       totals, archive_id)
                     continue
                 records.append(member_record(dataset_meta, archive_id, archive_key, info,
                                              *member_table(archive, info), totals))
@@ -1076,7 +1457,20 @@ def partition_summary(sampled: dict[str, dict[str, Any]], totals: dict[str, int]
 
 
 def _part_tables(raw: Path, ext: str) -> list[Table]:
-    """The tables of one group part: its user tables for a database, else the file itself."""
+    """The tables of one group part: its user tables for a database, its datasets for a workbook
+    with 2+ data sheets (each its own schema, like a database table), else the file itself."""
+    if ext in SPREADSHEET_EXTENSIONS:
+        sheets = workbook_sheets(raw, ext)
+        if data_sheet_count(sheets) >= 2:
+            docs, tables = workbook_docs(sheets, ""), []
+            try:
+                for entry in workbook_datasets(sheets):
+                    tables.append(workbook_table(entry, sheets, docs))
+            except Exception:
+                for table in tables:
+                    table.path.unlink(missing_ok=True)
+                raise
+            return tables
     if ext not in DATABASE_EXTENSIONS:
         return [normalize_table(raw, ext)]
     tables = []

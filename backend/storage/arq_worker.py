@@ -18,7 +18,8 @@ from arq.connections import RedisSettings
 
 from crawlers.invenio.formats import DATABASE_EXTENSIONS
 from crawlers.invenio.transformer import (TooLarge, Unprofilable, build_archive_records, build_database_records, build_group_records,
-                                          build_invenio_record, too_large_database_record)
+                                          build_invenio_record, build_workbook_records, is_workbook_job,
+                                          too_large_database_record)
 from crawlers.socrata.transformer import build_validation_record
 from storage.minio_client import PROFILE_BUCKET_NAME, get_heavy_profile_object, get_storage_client, upload_heavy_profile
 from storage.opensearch_client import AUCTUS_INDEX_NAME, get_client
@@ -486,6 +487,9 @@ async def process_archive_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]
         except TooLarge as exc:  # final: index the metadata and stamp it, don't retry every crawl
             records = [too_large_database_record(dataset_meta, str(exc))]
         LOGGER.info("Database %s: %d table(s) profiled", dataset_id, len(records))
+    elif is_workbook_job(dataset_meta):
+        records = await build_workbook_records(dataset_meta, **settings)
+        LOGGER.info("Workbook %s: %d dataset(s) profiled", dataset_id, len(records))
     else:
         records = await build_archive_records(dataset_meta, **settings)
         LOGGER.info("Archive %s: %d tabular member(s) profiled", dataset_id, len(records))
@@ -526,7 +530,7 @@ async def process_dataset_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]
     if not dataset_id:
         raise ValueError("dataset_meta missing required dataset_id")
     if (dataset_meta.get("file_extension") == "zip" or dataset_meta.get("member_group")
-            or dataset_meta.get("file_extension") in DATABASE_EXTENSIONS):
+            or dataset_meta.get("file_extension") in DATABASE_EXTENSIONS or is_workbook_job(dataset_meta)):
         pipeline_settings = load_runtime_config().get("pipeline_settings", {})
         return await process_archive_task(ctx, dataset_meta, {
             "max_sample_rows": int(dataset_meta.get("max_sample_rows") or pipeline_settings.get("max_sample_rows", 500)),

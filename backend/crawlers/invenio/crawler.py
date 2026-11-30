@@ -537,7 +537,8 @@ def stale_doc_ids(indexed: list[dict[str, Any]], discovered: list[dict[str, Any]
     kept if discovery produced its id, or it is a member of a small archive that
     was discovered (its members are chosen when the archive is profiled), one of a
     discovered group's per-schema docs, one of a discovered database's per-table docs
-    (loose or inside a zip: they hang off the database job's id), or a member of an archive that couldn't be
+    (loose or inside a zip: they hang off the database job's id), one of a discovered workbook's
+    per-dataset docs, or a member of an archive that couldn't be
     listed this time. Everything else (deleted or
     restricted records, files removed from a record, members beyond the caps) is
     stale.
@@ -546,7 +547,8 @@ def stale_doc_ids(indexed: list[dict[str, Any]], discovered: list[dict[str, Any]
     keep_archives = {entry["dataset_id"] for entry in discovered
                      if (entry.get("file_extension") in ARCHIVE_EXTENSIONS and not entry.get("zip_member"))
                      or entry.get("member_group")  # a group's per-schema docs
-                     or entry.get("file_extension") in DATABASE_EXTENSIONS}  # a database's per-table docs
+                     or entry.get("file_extension") in DATABASE_EXTENSIONS  # a database's per-table docs
+                     or entry.get("file_extension") in ("xlsx", "xls")}  # a workbook's per-dataset docs
     keep_archives |= set(unlisted_archives)
     return [doc["id"] for doc in indexed
             if doc["id"] not in keep_ids and doc.get("archive_dataset_id") not in keep_archives]
