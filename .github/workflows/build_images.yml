@@ -1,0 +1,93 @@
+name: Build & Publish Images (CI)
+
+# Builds the three Auctus v2 container images and pushes them to GHCR:
+#
+#   ghcr.io/vida-nyu/auctus-v2-backend   (backend/Dockerfile, target: backend)
+#   ghcr.io/vida-nyu/auctus-v2-worker    (backend/Dockerfile, target: worker)
+#   ghcr.io/vida-nyu/auctus-v2-frontend  (frontend/Dockerfile)
+#
+# Tags:
+#   sha-<7 chars>  every build — pin THIS in the deployment repo
+#   main           latest build of the main branch (convenience only)
+#   1.2.3 / 1.2    when a git tag v1.2.3 is pushed
+#
+# The deployment manifests live in a separate repo and reference these images by
+# tag, so deploying a new version = bump the tag there and `kubectl apply`.
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  # Manual trigger, e.g. to build images from a feature branch for testing.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write  # push to ghcr.io with the built-in GITHUB_TOKEN
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ghcr.io/vida-nyu/auctus-v2
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            context: ./backend
+            target: backend
+          - name: worker
+            context: ./backend
+            target: worker
+          - name: frontend
+            context: ./frontend
+            target: ''
+            # Relative URL: the browser calls /api on whatever host serves the
+            # frontend, and the Kubernetes ingress routes /api to the backend.
+            # Keeps one frontend image valid for any hostname and avoids CORS.
+            build_args: VITE_API_URL=/api
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_PREFIX }}-${{ matrix.name }}
+          tags: |
+            type=sha,prefix=sha-
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          target: ${{ matrix.target }}
+          build-args: ${{ matrix.build_args }}
+          # HSRN nodes are linux/amd64.
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # Per-image layer cache so the heavy torch/requirements layers are reused.
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
