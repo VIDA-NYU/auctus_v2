@@ -1,13 +1,28 @@
 # syntax=docker/dockerfile:1
+#
+# Multi-target image for the Auctus v2 backend. One Dockerfile, two images:
+#
+#   docker build --target backend -t auctus-v2-backend .   # FastAPI server (default)
+#   docker build --target worker  -t auctus-v2-worker  .   # ARQ ingestion worker
+#
+# Both share the `base` stage (dependencies, embedding model, application code);
+# the worker additionally bakes in AutoDDG. `backend` is the LAST stage so that a
+# plain `docker build .` (no --target) still produces the API server image.
 
-FROM python:3.11-slim
+# ---------------------------------------------------------------------------
+# base: shared dependencies, embedding model and application source
+# ---------------------------------------------------------------------------
+FROM python:3.11-slim AS base
 
 # Container-friendly Python defaults: no .pyc files, unbuffered stdout/stderr,
-# and no pip cache baked into image layers.
+# and no pip cache baked into image layers. HF_HOME pins the Hugging Face cache
+# to a fixed path so the model baked in below is found at runtime regardless of
+# which user the container runs as.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    HF_HOME=/opt/hf-cache
 
 WORKDIR /app
 
@@ -17,6 +32,9 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         build-essential \
     && rm -rf /var/lib/apt/lists/*
+
+# Unprivileged runtime user (created early so later layers can chown to it).
+RUN useradd --create-home --uid 10001 appuser
 
 # Install the CPU-only build of PyTorch FIRST, from PyTorch's dedicated CPU wheel
 # index. torch is only pulled in transitively (via sentence-transformers, to embed
@@ -31,12 +49,36 @@ RUN pip install --no-cache-dir --upgrade pip \
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy the application source.
-COPY . .
+# Bake the embedding model (used by api/search.py and storage/arq_worker.py) into
+# the image so pods don't download it from Hugging Face on every start. The cache
+# is owned by appuser so huggingface-hub can still write lock/ref files at runtime.
+RUN python3 -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('all-MiniLM-L6-v2')" \
+    && chown -R appuser:appuser "$HF_HOME"
 
-# Drop root: run the service as an unprivileged user in production.
-RUN useradd --create-home --uid 10001 appuser \
-    && chown -R appuser:appuser /app
+# Copy the application source.
+COPY --chown=appuser:appuser . .
+
+# ---------------------------------------------------------------------------
+# worker: ARQ ingestion worker with AutoDDG baked in
+# ---------------------------------------------------------------------------
+FROM base AS worker
+
+# AutoDDG is only needed by the worker and is installed here rather than in
+# requirements.txt: it requires numpy>=2.2.2, which conflicts with the Intel-macOS
+# numpy<2 pin that requirements.txt carries for local development (that pin is a
+# no-op in this Linux image). Installing at build time, not at container start,
+# means the worker never needs root or network access to PyPI at runtime.
+RUN pip install --no-cache-dir autoddg==0.1.2
+
+USER appuser
+
+CMD ["arq", "storage.arq_worker.WorkerSettings"]
+
+# ---------------------------------------------------------------------------
+# backend: FastAPI server (default target)
+# ---------------------------------------------------------------------------
+FROM base AS backend
+
 USER appuser
 
 EXPOSE 8000
