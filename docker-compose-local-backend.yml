@@ -54,7 +54,7 @@ services:
     restart: unless-stopped
 
   minio:
-    image: minio/minio:latest
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
     container_name: auctus-minio
     environment:
       - MINIO_ROOT_USER=minioadmin
@@ -75,19 +75,13 @@ services:
     restart: unless-stopped
 
   arq-worker:
-    # Reuses the backend image (built from backend/Dockerfile). AutoDDG is
-    # installed at container start from PyPI; see docker-compose.yml for the full
-    # rationale. Runs as root so the runtime pip install can write to
-    # site-packages; the install is best-effort and the worker still starts
-    # (descriptions skipped) if it fails.
+    # Built from the `worker` target of backend/Dockerfile: same code and
+    # dependencies as the backend, plus AutoDDG baked in at build time.
     build:
       context: ./backend
+      target: worker
     image: auctus-arq-worker:local
     container_name: auctus-arq-worker
-    user: root
-    command: >
-      sh -c "(pip install --no-cache-dir autoddg==0.1.2 || echo 'WARN: autoddg install failed; descriptions will be skipped') &&
-             arq storage.arq_worker.WorkerSettings"
     env_file:
       - ./backend/.env
     environment:
