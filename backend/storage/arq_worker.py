@@ -396,5 +396,9 @@ class WorkerSettings:
     """ARQ worker configuration."""
 
     functions = [process_dataset_task]
-    redis_settings = RedisSettings(host="redis", port=6379)
+    # Defaults to the Compose/Kubernetes service name "redis"; override via env.
+    redis_settings = RedisSettings(
+        host=os.getenv("REDIS_HOST", "redis"),
+        port=int(os.getenv("REDIS_PORT", "6379")),
+    )
     on_startup = startup
