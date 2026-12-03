@@ -18,6 +18,11 @@ on:
   push:
     branches:
       - main
+      # TEMPORARY: build on pushes to the HSRN prep branch so images exist for
+      # the first deployment test before this branch is merged. Remove this line
+      # before merging (the "Run workflow" button only appears once the
+      # workflow file is on main).
+      - feature/hsrn-docker-prep
     tags:
       - 'v*'
   # Manual trigger, e.g. to build images from a feature branch for testing.
