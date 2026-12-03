@@ -384,6 +384,19 @@ def _merge_profiler_output(
     return meta
 
 
+def _run_profiler(sample_path: Path) -> Any:
+    """Load the CSV sample and run atlas-profiler on it (blocking)."""
+    df = pd.read_csv(sample_path)
+    return process_dataset(
+        df,
+        geo_classifier=True,
+        geo_classifier_threshold=0.5,
+        coverage=True,
+        plots=False,
+        include_sample=True,
+    )
+
+
 async def build_validation_record(
     dataset_id: str,
     base_url: str | None = None,
@@ -449,15 +462,11 @@ async def build_validation_record(
     temporal_start, temporal_end = infer_temporal_range(headers, rows)
 
     try:
-        df = pd.read_csv(sample_stats.sample_path)
-        profiler_output = process_dataset(
-            df,
-            geo_classifier=True,
-            geo_classifier_threshold=0.5,
-            coverage=True,
-            plots=False,
-            include_sample=True,
-        )
+        # CPU-heavy and synchronous: run it in a thread so it doesn't block the
+        # event loop. In the ARQ worker several datasets are processed
+        # concurrently, and a blocked loop makes the other jobs' HTTP and Redis
+        # connections time out.
+        profiler_output = await asyncio.to_thread(_run_profiler, sample_stats.sample_path)
         if not isinstance(profiler_output, dict):
             profiler_output = dict(profiler_output)
     except Exception as exc:

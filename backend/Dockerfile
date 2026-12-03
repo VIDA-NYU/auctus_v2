@@ -58,6 +58,11 @@ RUN python3 -c "from sentence_transformers import SentenceTransformer; SentenceT
 # Copy the application source.
 COPY --chown=appuser:appuser . .
 
+# atlas-profiler writes into ./output (relative to the working directory) on
+# every run. /app itself is root-owned, so pre-create the folder for appuser;
+# otherwise profiling fails with "Permission denied: 'output'".
+RUN mkdir -p /app/output && chown appuser:appuser /app/output
+
 # ---------------------------------------------------------------------------
 # worker: ARQ ingestion worker with AutoDDG baked in
 # ---------------------------------------------------------------------------
@@ -69,6 +74,12 @@ FROM base AS worker
 # no-op in this Linux image). Installing at build time, not at container start,
 # means the worker never needs root or network access to PyPI at runtime.
 RUN pip install --no-cache-dir autoddg==0.1.2
+
+# atlas-profiler's geo classifier downloads its model (from nyu.box.com) on first
+# use when the package's bundled profiler/model/ folder is empty. Download it into
+# that folder at build time so the worker never fetches it at runtime; GeoClassifier
+# checks the package folder first, regardless of which user runs it.
+RUN python3 -c "import os, profiler; from profiler.spatial import download_geo_model; download_geo_model(os.path.join(os.path.dirname(profiler.__file__), 'model'))"
 
 USER appuser
 
