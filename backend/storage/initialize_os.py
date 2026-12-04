@@ -6,8 +6,8 @@ Usage: run from repository root or the `backend/` directory:
     python -m storage.initialize_os
 
 The script connects to http://localhost:9200 by default. It deletes the
-`auctus_catalog_master` index if present and recreates it with the supplied
-mapping. It also attempts to create an index pattern in OpenSearch Dashboards
+catalog index (``AUCTUS_INDEX_NAME``, default `auctus_catalog_master`) if
+present and recreates it with the supplied mapping. It also attempts to create an index pattern in OpenSearch Dashboards
 at http://localhost:5601 for immediate UI access.
 """
 import os
@@ -40,7 +40,7 @@ try:
     from storage.opensearch_client import AUCTUS_PORTALS_INDEX_NAME, PORTALS_MAPPING
 except Exception as exc:
     print(f"Warning: Could not import portals index info: {exc}")
-    AUCTUS_PORTALS_INDEX_NAME = "auctus_portals_metadata"
+    AUCTUS_PORTALS_INDEX_NAME = os.getenv("AUCTUS_PORTALS_INDEX_NAME", "auctus_portals_metadata")
     PORTALS_MAPPING = {
         "settings": {
             "number_of_shards": 1,
@@ -61,7 +61,9 @@ except Exception as exc:
     }
 
 
-AUCTUS_INDEX_NAME = "auctus_catalog_master"
+# Same env-configurable name as storage.opensearch_client (imported above
+# alongside the mapping), so this script resets the index the app is using.
+from storage.opensearch_client import AUCTUS_INDEX_NAME
 
 
 def get_client():

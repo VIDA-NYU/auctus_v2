@@ -13,8 +13,11 @@ logger = logging.getLogger(__name__)
 
 OPENSEARCH_HOST = os.getenv("OPENSEARCH_HOST", "localhost")
 OPENSEARCH_PORT = int(os.getenv("OPENSEARCH_PORT", "9200"))
-AUCTUS_INDEX_NAME = "auctus_catalog_master"
-AUCTUS_PORTALS_INDEX_NAME = "auctus_portals_metadata"
+# Index names are configurable so a deployment can switch between versions of
+# the catalog (e.g. one produced by an improved profiler or AutoDDG) by changing
+# environment variables only. The defaults are the original names.
+AUCTUS_INDEX_NAME = os.getenv("AUCTUS_INDEX_NAME", "auctus_catalog_master")
+AUCTUS_PORTALS_INDEX_NAME = os.getenv("AUCTUS_PORTALS_INDEX_NAME", "auctus_portals_metadata")
 
 # Which description field the full-text (BM25) query targets. Selectable at query
 # time so search can rank on the original portal description or on the AutoDDG

@@ -18,7 +18,9 @@ MINIO_ENDPOINT = os.getenv("MINIO_ENDPOINT", "localhost:9000")
 # deployed environments (e.g. from a Kubernetes Secret).
 MINIO_ACCESS_KEY = os.getenv("MINIO_ACCESS_KEY", "minioadmin")
 MINIO_SECRET_KEY = os.getenv("MINIO_SECRET_KEY", "minioadmin")
-PROFILE_BUCKET_NAME = "auctus-dataset-profiles"
+# Bucket holding the full profile JSON of each dataset. Configurable alongside
+# AUCTUS_INDEX_NAME so each catalog version can keep its profiles separately.
+PROFILE_BUCKET_NAME = os.getenv("PROFILE_BUCKET_NAME", "auctus-dataset-profiles")
 
 
 def get_storage_client() -> Minio:
