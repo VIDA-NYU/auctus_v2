@@ -1,0 +1,18 @@
+{
+  "active_providers": ["socrata"],
+  "providers": {
+    "socrata": {
+      "strategy": "EXPLICIT",
+      "domains": ["data.cityofnewyork.us"],
+      "ids_file": "nyc_demo_ids.json"
+    }
+  },
+  "pipeline_settings": {
+    "max_sample_rows": 500,
+    "max_sample_bytes": 2100000,
+    "http_timeout_seconds": 30.0,
+    "development_safeguards": {
+      "enabled": false
+    }
+  }
+}

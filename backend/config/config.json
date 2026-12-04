@@ -1,9 +1,9 @@
 {
-  "active_providers": ["socrata"],
+  "active_providers": ["socrata", "ckan"],
   "providers": {
     "socrata": {
-      "strategy": "EXPLICIT",
-      "domains": ["data.cityofnewyork.us"]
+      "strategy": "DYNAMIC",
+      "registry_file": "socrata.json"
     },
     "ckan": {
       "strategy": "EXPLICIT",
@@ -15,7 +15,7 @@
     "max_sample_bytes": 2100000,
     "http_timeout_seconds": 30.0,
     "development_safeguards": {
-      "enabled": false,
+      "enabled": true,
       "max_domains_per_provider": 3,
       "max_datasets_per_domain": 4
     }

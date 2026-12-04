@@ -137,6 +137,9 @@ async def discover_socrata_datasets(
                     if len(dataset_ids) >= limit:
                         break
 
+            if len(results) < page_size:
+                break  # last page; asking past the end returns 400, not an empty page
+
     if len(dataset_ids) < limit:
         LOGGER.warning("Found %d tabular datasets on %s, fewer than the %d asked for", len(dataset_ids), domain, limit)
     return dataset_ids
