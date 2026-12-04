@@ -7,7 +7,7 @@ This top-level README is intentionally high-level. Detailed backend setup and de
 Prerequisites (AutoDDG)
 -----------------------
 
-AutoDDG is installed from PyPI (https://pypi.org/project/autoddg/) automatically inside the `arq-worker` container, so no separate clone is needed. One setup step remains:
+AutoDDG is installed from PyPI (https://pypi.org/project/autoddg/) into the `arq-worker` image at build time (the `worker` target of `backend/Dockerfile`), so no separate clone is needed. One setup step remains:
 
 - Provide a Portkey API key. Copy the template and fill in your key (`backend/.env` is git-ignored and must never be committed):
 

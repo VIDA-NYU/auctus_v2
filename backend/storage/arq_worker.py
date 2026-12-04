@@ -396,5 +396,14 @@ class WorkerSettings:
     """ARQ worker configuration."""
 
     functions = [process_dataset_task]
-    redis_settings = RedisSettings(host="redis", port=6379)
+    # Defaults to the Compose/Kubernetes service name "redis"; override via env.
+    redis_settings = RedisSettings(
+        host=os.getenv("REDIS_HOST", "redis"),
+        port=int(os.getenv("REDIS_PORT", "6379")),
+    )
     on_startup = startup
+    # Datasets processed concurrently per worker (arq default: 10). Each job
+    # downloads a sample, profiles it and calls the LLM; 10 at once overloads a
+    # small CPU allocation and causes HTTP/Redis connect timeouts. Scale out by
+    # running more worker replicas instead of raising this.
+    max_jobs = int(os.getenv("ARQ_MAX_JOBS", "4"))

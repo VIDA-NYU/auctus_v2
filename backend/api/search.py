@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from storage.opensearch_client import (
+    AUCTUS_INDEX_NAME,
     DEFAULT_DESCRIPTION_SOURCE,
     description_fields_for,
 )
@@ -210,7 +211,7 @@ async def search(req: SearchQueryRequest):
     # print("RAW OPENSEARCH PAYLOAD:", json.dumps(payload, indent=2))
 
     try:
-        resp = client.search(index="auctus_catalog_master", body=payload, size=req.limit, from_=req.offset)
+        resp = client.search(index=AUCTUS_INDEX_NAME, body=payload, size=req.limit, from_=req.offset)
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Search backend error: {exc}")
 
