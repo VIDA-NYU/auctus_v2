@@ -1,0 +1,111 @@
+# NYC Open Data demo: a self-contained stack that shares nothing with
+# docker-compose.yml or docker-compose-local-backend.yml.
+#
+#   Search UI   http://localhost:5174
+#   API         http://localhost:8001
+#   OpenSearch  http://localhost:9201
+#
+# Own project name, own volumes, no fixed container names and shifted host ports
+# (OpenSearch 9201, MinIO 9010/9011, Redis 6380, API 8001, UI 5174), so it can run
+# next to an existing local Auctus without touching its indices or MinIO profiles.
+# See docs/nyc-demo.md for building the index or restoring it from a snapshot.
+
+name: auctus-nyc-demo
+
+services:
+  opensearch:
+    image: opensearchproject/opensearch:2.13.0
+    environment:
+      - cluster.name=auctus-nyc-demo
+      - node.name=auctus-nyc-demo-1
+      - discovery.type=single-node
+      - network.host=0.0.0.0
+      - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
+      - bootstrap.memory_lock=true
+      - DISABLE_SECURITY_PLUGIN=true
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    ports:
+      - 9201:9200
+
+  minio:
+    image: cgr.dev/chainguard/minio@sha256:33c0bd052ced5ed23feb802e08c43dc241129ceeccec4182be87fdfb7cccfcf7
+    environment:
+      - MINIO_ROOT_USER=minioadmin
+      - MINIO_ROOT_PASSWORD=minioadmin
+    command: server /data --console-address ":9001"
+    ports:
+      - 9010:9000
+      - 9011:9001
+    volumes:
+      - minio-data:/data
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - 6380:6379
+
+  arq-worker:
+    build:
+      context: ./backend
+      target: worker
+    image: auctus-arq-worker:nyc-demo
+    # Needs PORTKEY_API_KEY (and NYU network access) for AutoDDG descriptions;
+    # without it documents are indexed with no generated description. Optional so
+    # that a demo restored from a snapshot runs without any .env.
+    env_file:
+      - path: ${AUCTUS_ENV_FILE:-./backend/.env}
+        required: false
+    environment:
+      - PYTHONUNBUFFERED=1
+      - OPENSEARCH_HOST=opensearch
+      - OPENSEARCH_PORT=9200
+      - MINIO_ENDPOINT=minio:9000
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+    depends_on:
+      - opensearch
+      - minio
+      - redis
+
+  backend:
+    build:
+      context: ./backend
+      target: backend
+    image: auctus-backend:nyc-demo
+    environment:
+      - PYTHONUNBUFFERED=1
+      - OPENSEARCH_HOST=opensearch
+      - OPENSEARCH_PORT=9200
+      - MINIO_ENDPOINT=minio:9000
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      # Rank search on the AutoDDG search description (SFD), as docker-compose.yml does.
+      - DEFAULT_DESCRIPTION_SOURCE=sfd
+      - ALLOWED_ORIGINS=http://localhost:5174
+    ports:
+      - 8001:8000
+    depends_on:
+      - opensearch
+      - minio
+      - redis
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Baked into the bundle at build time: the browser calls the demo API.
+        VITE_API_URL: http://localhost:8001
+    image: auctus-frontend:nyc-demo
+    ports:
+      - 5174:80
+    depends_on:
+      - backend
+
+volumes:
+  opensearch-data:
+  minio-data:

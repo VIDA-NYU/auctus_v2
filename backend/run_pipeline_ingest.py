@@ -38,7 +38,8 @@ def load_runtime_config() -> dict[str, Any]:
 def load_ids_file(ids_file: str, domain_url: str) -> list[str] | None:
 	"""Read a fixed, ordered list of dataset ids for one domain from a snapshot file.
 
-	The file is JSON: {"domain": ..., "snapshot_date": ..., "ids": [...]}. Returns None
+	The file is JSON: {"domain": ..., "snapshot_date": ..., "ids": [...]}; other keys
+	(e.g. "excluded") are notes and ignored. Returns None
 	when the file is for another domain, so that domain falls back to discovery.
 	"""
 	path = resolve_registry_file_path(ids_file)

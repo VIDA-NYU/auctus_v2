@@ -32,6 +32,7 @@ nav:
   - Home: index.md
   - Architecture: architecture.md
   - Installation & Setup: installation.md
+  - NYC Open Data demo: nyc-demo.md
   - API Reference:
       - Search: api/search.md
       - Portals: api/portals.md
