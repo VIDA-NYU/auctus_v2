@@ -13,9 +13,10 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+from arq import Retry
 from arq.connections import RedisSettings
 
-from crawlers.socrata.transformer import build_validation_record
+from crawlers.socrata.transformer import SourceUnavailableError, build_validation_record
 from storage.minio_client import get_storage_client, upload_heavy_profile
 from storage.opensearch_client import AUCTUS_INDEX_NAME, get_client
 from run_pipeline_ingest import apply_socrata_timestamp, isolate_search_payload, load_runtime_config, sync_portal_metadata
@@ -36,6 +37,12 @@ except Exception:
 
 LOGGER = logging.getLogger(__name__)
 _embedding_model = None
+
+# Job-level retries when a portal can't provide a dataset's metadata or sample
+# (after the transformer's own quick retries): try up to SOURCE_RETRY_TRIES
+# times in total, waiting SOURCE_RETRY_DELAY_SECONDS x try number in between.
+SOURCE_RETRY_TRIES = 3
+SOURCE_RETRY_DELAY_SECONDS = 60
 _autoddg = None
 
 # Portkey gateway defaults (overridable via environment).
@@ -321,6 +328,11 @@ async def process_dataset_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]
         ctx["embedding_model"] = embedding_model
 
     try:
+        # If the portal can't provide the metadata or sample, store NOTHING: an
+        # existing dataset keeps its last good record (and its old source
+        # timestamp, so the next ingest sees it as stale and retries it), and a
+        # new dataset is simply not indexed yet. Temporary errors are retried
+        # here, later, before giving up.
         try:
             full_metadata_record = await build_validation_record(
                 dataset_id,
@@ -331,20 +343,20 @@ async def process_dataset_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]
                 fallback_bbox=fallback_bbox,
                 spatial_label=spatial_label,
             )
-        except Exception as exc:
-            LOGGER.warning(
-                "⚠️ Profiler mathematical edge-case failed for dataset %s. Skipping profiling metrics. Error: %s",
-                dataset_id,
-                exc,
+        except SourceUnavailableError as exc:
+            job_try = int(ctx.get("job_try") or 1)
+            if exc.transient and job_try < SOURCE_RETRY_TRIES:
+                delay = SOURCE_RETRY_DELAY_SECONDS * job_try
+                LOGGER.warning(
+                    "Source unavailable for dataset %s (try %d/%d), retrying in %ds; existing record left unchanged: %s",
+                    dataset_id, job_try, SOURCE_RETRY_TRIES, delay, exc,
+                )
+                raise Retry(defer=delay) from exc
+            LOGGER.error(
+                "Giving up on dataset %s for this ingest (try %d/%d); existing record left unchanged: %s",
+                dataset_id, job_try, SOURCE_RETRY_TRIES, exc,
             )
-            # Create a minimal fallback profile so the rest of the pipeline can continue.
-            full_metadata_record = {
-                "id": dataset_id,
-                "title": dataset_meta.get("title", "") or "",
-                "description": dataset_meta.get("description", "") or "",
-                "profiling": None,
-                "metrics": {},
-            }
+            raise
         routing_key = full_metadata_record.get("id") or dataset_id
         apply_socrata_timestamp(full_metadata_record, socrata_updated_at)
 
@@ -385,6 +397,8 @@ async def process_dataset_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]
             await sync_portal_metadata(domain_url=domain_url, provider_type=provider_type)
         except Exception as exc:
             LOGGER.warning("Portal metadata sync failed for domain %s: %s", domain_url, exc)
+    except (Retry, SourceUnavailableError):
+        raise  # already logged above
     except Exception as exc:
         LOGGER.exception("Dataset ingest failed for %s: %s", dataset_id, exc)
         raise

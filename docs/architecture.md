@@ -92,6 +92,8 @@ An ARQ worker picks up each queued dataset and runs these steps in order. A work
 4.  **AutoDDG description generation**: Grounded in the profile plus an LLM-inferred semantic profile and topic, the worker calls the NYU Portkey gateway (also in a background thread, since it makes several sequential blocking LLM calls) to write the User-Focused and Search-Focused descriptions. This runs *before* storage, so the text is saved in both the MinIO profile and the search document. It is best-effort: any failure is logged and skipped without stopping the dataset.
 5.  **Embedding**: Encodes the title and the original portal description with the `all-MiniLM-L6-v2` model into a 384-dimension vector for semantic search.
 
+**If the portal fails.** Portals sometimes return temporary errors (for example `503 Service Unavailable`). The worker retries the metadata and sample requests a few times within seconds. If the portal is still failing, it retries the whole dataset after 1 and then 2 minutes. If all of that fails, or the error is permanent (such as `404` for a removed dataset), the worker **writes nothing**: an existing dataset keeps its last good version, and the next ingest retries it, because its stored timestamp is still older than the portal's. A partial record never replaces a good one.
+
 ### Phase 3: Bifurcated Persistence
 To preserve memory and disk IO performance, data payloads are split across infrastructure layers simultaneously:
 
