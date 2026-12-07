@@ -8,3 +8,8 @@ mkdocs==1.6.1
 mkdocs-material==9.7.6
 mkdocstrings==1.0.5
 mkdocstrings-python==2.0.5
+# Pulled in by mkdocs-material but must be pinned too: 12.2+ changed Highlight's
+# constructor, which mkdocstrings 1.0.5 can't handle ("Highlight.__init__()
+# missing 1 required positional argument: 'md'"), breaking every page with a
+# ::: block.
+pymdown-extensions==12.1
