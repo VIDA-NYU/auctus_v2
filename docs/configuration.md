@@ -1,0 +1,90 @@
+# Configuration
+
+Auctus v2 is configured with **environment variables**, plus two JSON files
+for the ingestion pipeline. Every variable has a default for local development,
+so a fresh checkout runs without setting anything except the optional Portkey key.
+
+Where each setup gets its values:
+
+| Setup | Where variables are set |
+|---|---|
+| `docker-compose.yml` / `docker-compose-local-backend.yml` | `environment:` in the compose file, plus `backend/.env` (for `PORTKEY_API_KEY`) |
+| Backend run on your machine (`python3 main.py`) | Your shell. `backend/.env` is **not** loaded automatically. |
+| HSRN deployment | The `auctus-v2-config` ConfigMap and `auctus-v2-secrets` Secret in [auctus_v2-hsrn-config](https://github.com/VIDA-NYU/auctus_v2-hsrn-config) |
+
+---
+
+## Backend and worker
+
+### Services
+
+| Variable | Default | Used by | Purpose |
+|---|---|---|---|
+| `OPENSEARCH_HOST` | `localhost` | backend, worker | OpenSearch host |
+| `OPENSEARCH_PORT` | `9200` | backend, worker | OpenSearch port |
+| `OPENSEARCH_USER` / `OPENSEARCH_PASSWORD` | unset | backend, worker | OpenSearch credentials, if security is enabled (`OPENSEARCH_USERNAME` / `OPENSEARCH_PASS` also work) |
+| `MINIO_ENDPOINT` | `localhost:9000` | backend, worker | MinIO host and port |
+| `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` | `minioadmin` / `minioadmin` | backend, worker | MinIO credentials. Always set real values in a deployment. |
+| `REDIS_HOST` | `redis` (worker), `localhost` (ingestion driver) | worker, ingestion driver | Redis host for the ARQ queue |
+| `REDIS_PORT` | `6379` | worker, ingestion driver | Redis port |
+| `DASHBOARDS_URL` | `http://localhost:5601` | `storage.initialize_os` | OpenSearch Dashboards, where the init script creates index patterns |
+
+### Data locations
+
+These choose which copy of the catalog is read and written. See
+[Catalog versions](catalog-versions.md).
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `AUCTUS_INDEX_NAME` | `auctus_catalog_master` | OpenSearch index of search documents |
+| `PROFILE_BUCKET_NAME` | `auctus-dataset-profiles` | MinIO bucket of full profiles |
+| `AUCTUS_PORTALS_INDEX_NAME` | `auctus_portals_metadata` | OpenSearch index of portal summaries |
+
+### Search and API
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DEFAULT_DESCRIPTION_SOURCE` | `original` | Which description the keyword (BM25) search ranks on: `original` (portal description), `ufd` (AutoDDG user-focused) or `sfd` (AutoDDG search-focused). The compose files and HSRN set `sfd`. |
+| `ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:5174` | Comma-separated origins allowed to call the API from a browser (CORS) |
+
+### Ingestion worker
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ARQ_MAX_JOBS` | `4` | Datasets one worker processes at the same time. Each job profiles a sample and calls the LLM, so raise this only with enough CPU. |
+| `PORTKEY_API_KEY` | unset | NYU Portkey key for AutoDDG. Without it, descriptions are skipped. **Secret:** keep it in `backend/.env` (git-ignored) or a Kubernetes Secret. |
+| `PORTKEY_BASE_URL` | `https://ai-gateway.apps.cloud.rt.nyu.edu/v1/` | Portkey gateway URL |
+| `AUTODDG_MODEL` | `@vertexai/gemini-2.5-flash` | LLM used by AutoDDG |
+
+---
+
+## Frontend
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `VITE_API_URL` | `http://localhost:8000` | Base URL the browser uses to call the API |
+
+`VITE_API_URL` is read when the frontend is **built**, not when it runs: pass it
+as a build argument (`docker build --build-arg VITE_API_URL=...`). The images
+published by CI are built with `/api`, a relative path. The browser then calls
+`/api` on whatever host serves the page, and the Kubernetes ingress forwards
+it to the backend.
+
+---
+
+## Ingestion pipeline files
+
+`backend/config/config.json` controls what the ingestion driver crawls and how:
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `active_providers` | `["socrata", "ckan"]` | Providers to crawl |
+| `providers.socrata.registry_file` | `socrata.json` | List of Socrata portals, in `backend/config/` |
+| `providers.ckan.domains` | `[]` | CKAN portals to crawl (none yet) |
+| `pipeline_settings.max_sample_rows` | `500` | Rows downloaded per dataset for profiling |
+| `pipeline_settings.max_sample_bytes` | `2100000` | Size cap on each sample |
+| `pipeline_settings.http_timeout_seconds` | `30.0` | Timeout for requests to the portals |
+| `pipeline_settings.development_safeguards` | enabled, 3 portals, 4 datasets per portal | Caps a run for development. **While enabled, it replaces the `LIMIT` argument.** |
+
+Both files are copied into the backend and worker images, so changes need an
+image rebuild (`docker compose up -d --build`, or a new CI build for HSRN).

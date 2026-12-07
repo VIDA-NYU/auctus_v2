@@ -11,7 +11,7 @@ only the fields listed below into the profile string sent to AutoDDG — everyth
 else is simply left out, never explicitly deleted. So "fields we drop" below means
 "fields present in the raw metadata that the allowlist does not select." It runs
 before the description is generated; implementation: `build_profile_text()` in
-[`backend/storage/arq_worker.py`](../backend/storage/arq_worker.py).
+[`backend/storage/arq_worker.py`](https://github.com/VIDA-NYU/auctus_v2/blob/main/backend/storage/arq_worker.py).
 
 > The per-column detail is **adaptive to table width** (see "Adaptive trimming
 > rule" below); it is no longer a single fixed allowlist for every dataset.

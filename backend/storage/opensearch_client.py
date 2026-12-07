@@ -22,7 +22,7 @@ AUCTUS_PORTALS_INDEX_NAME = os.getenv("AUCTUS_PORTALS_INDEX_NAME", "auctus_porta
 # Which description field the full-text (BM25) query targets. Selectable at query
 # time so search can rank on the original portal description or on the AutoDDG
 # User-Focused (UFD) / Search-Focused (SFD) descriptions
-# (see "docs/Profiler_metadata — Field Reference.md").
+# (see "docs/profiler-metadata.md").
 DEFAULT_DESCRIPTION_SOURCE = os.getenv("DEFAULT_DESCRIPTION_SOURCE", "original")
 DEFAULT_TITLE_BOOST = 2.0
 DESCRIPTION_SOURCE_FIELDS = {
