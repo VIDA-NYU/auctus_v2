@@ -15,3 +15,6 @@ dist/
 
 # MkDocs build output
 site/
+
+# atlas-profiler writes here on every run (generated, not source)
+backend/output/

@@ -1,4 +1,14 @@
-version: '3.8'
+# Full production-local stack — "Full Production Local Test".
+#
+#   docker compose up -d
+#
+# Brings up EVERYTHING containerized: the infrastructure tier (OpenSearch,
+# Dashboards, MinIO, Redis), the ARQ ingestion worker, the FastAPI backend built
+# from backend/Dockerfile, and the nginx-served frontend built from
+# frontend/Dockerfile. Use this to validate the real production images locally.
+#
+# For active backend development on your host (no manual `docker stop` needed),
+# use docker-compose-local-backend.yml instead.
 
 services:
   opensearch:
@@ -36,8 +46,14 @@ services:
     restart: unless-stopped
 
   minio:
-    image: minio/minio:latest
+    # MinIO no longer publishes community images (minio/minio can't be pulled),
+    # so use Chainguard's from-source build (RELEASE.2026-11-23T00-10-37Z), pinned by digest.
+    # Multi-arch: same digest on Apple Silicon and on the amd64 HSRN nodes.
+    image: cgr.dev/chainguard/minio@sha256:33c0bd052ced5ed23feb802e08c43dc241129ceeccec4182be87fdfb7cccfcf7
     container_name: auctus-minio
+    # Chainguard's image runs as a non-root user by default; run as root locally so
+    # minio-data volumes created by the old minio/minio image (root-owned) still work.
+    user: "0:0"
     environment:
       - MINIO_ROOT_USER=minioadmin
       - MINIO_ROOT_PASSWORD=minioadmin
@@ -57,19 +73,24 @@ services:
     restart: unless-stopped
 
   backend:
-    image: python:3.12-slim
+    build:
+      context: ./backend
+    image: auctus-backend:local
     container_name: auctus-backend
-    volumes:
-      - ./backend:/app
-    working_dir: /app
-    command: sh -c "pip install --no-cache-dir -r requirements.txt && uvicorn main:app --host 0.0.0.0 --port 8000 --reload"
     environment:
       - PYTHONUNBUFFERED=1
       - OPENSEARCH_HOST=opensearch
       - OPENSEARCH_PORT=9200
       - MINIO_ENDPOINT=auctus-minio:9000
+      # Redis is reachable by its Compose service name inside the network
+      # (used by run_pipeline_ingest.py to enqueue ingestion jobs).
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      # Dashboards is reachable by its Compose service name inside the network,
+      # not localhost (used by storage.initialize_os for index-pattern creation).
+      - DASHBOARDS_URL=http://dashboards:5601
       # Rank search results on the AutoDDG search-focused description by default.
-      # Compose deployments ingest with the new worker, so the field is always
+      # Compose deployments ingest with the worker, so the field is always
       # populated; the in-code fallback stays "original" to protect existing
       # indices that have not been re-ingested.
       - DEFAULT_DESCRIPTION_SOURCE=sfd
@@ -82,15 +103,14 @@ services:
     restart: unless-stopped
 
   arq-worker:
-    image: python:3.12-slim
+    # Built from the `worker` target of backend/Dockerfile: same code and
+    # dependencies as the backend, plus AutoDDG baked in at build time (see the
+    # Dockerfile for why it is kept out of requirements.txt).
+    build:
+      context: ./backend
+      target: worker
+    image: auctus-arq-worker:local
     container_name: auctus-arq-worker
-    volumes:
-      - ./backend:/app
-    working_dir: /app
-    command: >
-      sh -c "pip install --no-cache-dir -r requirements.txt &&
-             (pip install --no-cache-dir autoddg==0.1.2 || echo 'WARN: autoddg install failed; descriptions will be skipped') &&
-             arq storage.arq_worker.WorkerSettings"
     env_file:
       - ./backend/.env
     environment:
@@ -102,6 +122,23 @@ services:
       - opensearch
       - minio
       - redis
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Baked into the bundle at build time so the fully-containerized stack
+        # calls the backend published on the host at :8000.
+        VITE_API_URL: http://localhost:8000
+    image: auctus-frontend:local
+    container_name: auctus-frontend
+    # Published on 5173 so the browser origin matches the backend CORS allow-list
+    # (http://localhost:5173). The bundled app calls the API at localhost:8000.
+    ports:
+      - 5173:80
+    depends_on:
+      - backend
     restart: unless-stopped
 
 volumes:
