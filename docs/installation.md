@@ -1,214 +1,190 @@
 # Local Development Setup
 
-This guide walks through the sequence required to start the local infrastructure, initialize OpenSearch indexes, and run both the FastAPI backend and React frontend.
+Auctus v2 runs locally with Docker Compose. There are two compose files. Pick one
+depending on what you are working on:
+
+| You want to… | Use | What runs in Docker |
+|---|---|---|
+| Run everything the way it runs in production | `docker-compose.yml` | Everything: OpenSearch, Dashboards, MinIO, Redis, ARQ worker, FastAPI backend, frontend |
+| Work on the backend (API) code | `docker-compose-local-backend.yml` | Everything **except** the backend, which you run on your machine with hot-reload |
+
+In both setups the frontend is served by a container on
+[http://localhost:5173](http://localhost:5173), and the ingestion worker runs in
+a container.
 
 ---
 
-## 📋 System Prerequisites
+## 📋 Prerequisites
 
-Before starting, ensure your local development machine has the following dependencies installed:
-
-* **Python 3.12+** (Backend runtime)
-* **Node.js 18+** & **npm** (Frontend runtime)
-* **Docker & Docker Compose** (For orchestrating OpenSearch, MinIO, and Redis)
+* **Docker & Docker Compose**
 * **Git**
+* **Python 3.11+**, only if you run the backend or scripts on your machine
+* **Node.js 18+ & npm**, only if you work on the frontend with the Vite dev server
+* An **NYU Portkey API key**, for AutoDDG descriptions (optional, see below)
 
-### AutoDDG (Dataset Description Generation)
+### AutoDDG API key
 
-The `arq-worker` container installs **AutoDDG** from PyPI automatically, so no separate clone is needed. It only requires an NYU Portkey API key to call the LLM gateway during ingestion:
+The ingestion worker generates dataset descriptions with
+[AutoDDG](architecture.md#5-autoddg-the-nyu-portkey-gateway), which calls an LLM
+through the NYU Portkey gateway. AutoDDG is built into the worker image; it only
+needs your API key:
 
 ```bash
 cp backend/.env_sample backend/.env
-# then edit backend/.env and set PORTKEY_API_KEY=<your NYU Portkey key>
+# edit backend/.env and set PORTKEY_API_KEY=<your NYU Portkey key>
 ```
 
-`backend/.env` is git-ignored and must never be committed. Without the key, ingestion still runs — the description step is simply skipped.
+`backend/.env` is git-ignored and must never be committed. Without the key,
+ingestion still runs and the description step is skipped.
 
 ---
 
-## 🐳 Step 1: Start Core Infrastructure
-
-Auctus v2 depends on OpenSearch, MinIO, and Redis.
+## 🐳 Option A: Full stack in Docker
 
 From the repository root:
 
 ```bash
-docker compose up -d
+docker compose up -d --build
 ```
 
-### Port Conflict Check
+`--build` (re)builds the backend, worker and frontend images from your working
+copy. Use it the first time and whenever you change code; without it, Compose
+reuses the images it built before.
 
-Stop the placeholder backend container if it conflicts with port`8000`:
+Open [http://localhost:5173](http://localhost:5173). The API is on
+[http://localhost:8000](http://localhost:8000).
+
+---
+
+## 🐍 Option B: Backend on your machine
+
+Start everything except the backend:
 
 ```bash
-docker stop auctus-backend
+docker compose -f docker-compose-local-backend.yml up -d --build
+```
+
+Then, in a second terminal, set up and start the backend:
+
+```bash
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip3 install -r requirements.txt
+
+python3 main.py                    # API on http://localhost:8000
+```
+
+The frontend container on [http://localhost:5173](http://localhost:5173) calls
+the backend on `localhost:8000`, so it uses the backend you just started.
+
+!!! note "Settings for a backend on your machine"
+    `python3 main.py` does **not** read `backend/.env`, and the defaults are
+    for local development (OpenSearch on `localhost:9200`, MinIO on
+    `localhost:9000`, …). One default differs from the Docker setups: search
+    ranks on the original portal description unless you set
+    `DEFAULT_DESCRIPTION_SOURCE=sfd`. See [Configuration](configuration.md).
+
+### Working on the frontend
+
+The frontend container already uses port 5173. To work on the frontend with
+the Vite dev server and hot-reload, stop that container first:
+
+```bash
+docker stop auctus-frontend
+cd frontend
+npm install
+npm run dev        # http://localhost:5173
 ```
 
 ---
 
-## 🐍 Step 2: Configure and Start the Backend
+## OpenSearch indexes
 
-Navigate to the backend directory:
+You don't need to create the indexes yourself: the backend creates any missing
+index with the right mappings when it starts, and so does the ingestion driver.
 
-```bash
-cd backend
-```
-
-Create and activate a virtual environment:
+To start over with an **empty** catalog, run:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
+python3 -m storage.initialize_os      # or: docker exec auctus-backend python3 -m storage.initialize_os
 ```
 
-Install dependencies:
+!!! warning
+    This **deletes and recreates** the catalog index (`auctus_catalog_master`)
+    and the portals index, wiping all ingested datasets. The profiles in MinIO
+    are kept. Use it only when you deliberately want an empty catalog, for
+    example after changing the index mapping.
 
-```bash
-pip3 install -r requirements.txt
-```
-
-### Initialize OpenSearch Indexes
-
-With OpenSearch running on `http://localhost:9200`, create the required index mappings:
-
-```bash
-python3 -m storage.initialize_os
-```
-
-### Seed Synthetic Data (Optional)
-
-Populate the catalog with sample data for local testing:
+To try the interface without ingesting real data, you can load sample datasets
+(from `backend/data/synthetic_datasets.json`):
 
 ```bash
 python3 seed_synthetic.py
 ```
 
-This loads datasets defined in:
-
-```text
-backend/data/synthetic_datasets.json
-```
-
-### Start the Backend
-
-```bash
-python3 main.py
-```
-
-The application performs index and schema health checks during startup.
-
 ---
 
-## ⚛️ Step 3: Configure and Start the Frontend
+## 🔄 Ingest real data
 
-Open a second terminal window and navigate to the frontend directory:
-
-```bash
-cd frontend
-```
-
-Install dependencies:
-
-```bash
-npm install
-```
-
-Start the Vite development server:
-
-```bash
-npm run dev
-```
-
----
-
-## 🔄 Step 4: Run the Ingestion Pipeline (Optional)
-
-To ingest real data instead of synthetic datasets, run the ingestion driver from the `backend/` directory:
+The ingestion driver discovers datasets on the configured portals and queues
+them for the worker, which samples, profiles and describes each one (see
+[Architecture](architecture.md#the-end-to-end-data-lifecycle)). From `backend/`:
 
 ```bash
 python3 run_pipeline_ingest.py [LIMIT]
 ```
 
-Where `LIMIT` is an optional argument to constrain the number of sources processed.
+`LIMIT` is the maximum number of datasets **per portal** (default 10).
 
----
+!!! note "Development safeguards override LIMIT"
+    `backend/config/config.json` has `development_safeguards` **enabled** by
+    default: at most 3 portals per provider and 4 datasets per portal. While
+    it's enabled, `LIMIT` is ignored. A run therefore processes about 10
+    datasets. Set `"enabled": false` there to ingest more.
 
-## 🧭 Service Endpoints
-
-Once all services are running, the following endpoints are available:
-
-| Service | URL | Purpose |
-|----------|-----|----------|
-| Frontend UI (Vite) | [http://localhost:5173](http://localhost:5173) | Interactive web application |
-| Backend API (FastAPI) | [http://localhost:8000](http://localhost:8000) | REST API and OpenAPI documentation |
-| OpenSearch Cluster | [http://localhost:9200](http://localhost:9200) | Search and indexing backend |
-| OpenSearch Dashboards | [http://localhost:5601](http://localhost:5601) | Cluster administration and visualization |
-| MinIO Console | [http://localhost:9001](http://localhost:9001) | Object storage administration |
-| MinIO API | [http://localhost:9000](http://localhost:9000) | S3-compatible object storage endpoint |
----
-
-## 🚀 Quick Start Summarys
+The driver only queues work. Follow the worker's progress with:
 
 ```bash
-# Terminal 1 (repo root)
-docker compose up -d
-docker stop auctus-backend
-
-# Terminal 2
-cd backend
-python3 -m venv .venv
-source .venv/bin/activate
-pip3 install -r requirements.txt
-python3 -m storage.initialize_os
-python3 seed_synthetic.py
-python3 main.py
-
-# Terminal 3
-cd frontend
-npm install
-npm run dev
+docker logs -f auctus-arq-worker
 ```
 
-??? warning "🔄 Resetting the Environment (Optional)"
+Datasets already in the index whose source hasn't changed since are skipped, so
+ingestion can be re-run safely to pick up new or updated datasets.
 
-    When testing end-to-end ingestion pipelines, search indexing behavior, or storage workflows, you may want to start from a completely clean state.
+---
 
-    **⚠️ Warning**
+## 🧭 Service endpoints
 
-    This operation permanently removes all persisted local development data, including:
+| Service | URL | Purpose |
+|---|---|---|
+| Frontend | [http://localhost:5173](http://localhost:5173) | Web application |
+| Backend API | [http://localhost:8000](http://localhost:8000) | REST API ([OpenAPI docs](http://localhost:8000/docs)) |
+| OpenSearch | [http://localhost:9200](http://localhost:9200) | Search index |
+| OpenSearch Dashboards | [http://localhost:5601](http://localhost:5601) | Index browsing and administration |
+| MinIO console | [http://localhost:9001](http://localhost:9001) | Profile storage (login `minioadmin` / `minioadmin`) |
+| MinIO API | [http://localhost:9000](http://localhost:9000) | S3-compatible endpoint |
 
-    - OpenSearch indexes
-    - MinIO objects
-    - Redis state
+---
 
-    Use this reset only when you intentionally want a fresh Auctus v2 installation for local development or integration testing.
+## 🚀 Quick start
 
-    ### Complete Data Wipe
+```bash
+# Full stack in Docker
+cp backend/.env_sample backend/.env              # add PORTKEY_API_KEY
+docker compose up -d --build
+docker exec auctus-backend python3 run_pipeline_ingest.py
+# open http://localhost:5173
+```
+
+??? warning "🔄 Resetting the environment"
+
+    This permanently removes all local data: OpenSearch indexes, MinIO
+    profiles and Redis state.
 
     ```bash
-    # Stop all containers and remove all associated volumes
-    docker compose down -v
-
-    # Recreate and start infrastructure from scratch
-    docker compose up -d
-
-    # Stop the placeholder backend container if running
-    docker stop auctus-backend
+    docker compose down -v          # add -f docker-compose-local-backend.yml if you use that file
+    docker compose up -d --build
     ```
 
-    After the infrastructure has been recreated, rerun the backend initialization steps:
-
-    ```bash
-    cd backend
-
-    source .venv/bin/activate
-
-    # Recreate OpenSearch indexes and mappings
-    python3 -m storage.initialize_os
-
-    # Optional: Seed synthetic test data
-    python3 seed_synthetic.py
-
-    # Start the backend
-    python3 main.py
-    ```
+    The indexes are recreated empty when the backend starts. Then ingest again.

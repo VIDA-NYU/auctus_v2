@@ -104,7 +104,7 @@ def get_autoddg():
     return _autoddg
 
 
-# --- Adaptive profile-trimming thresholds (see "docs/Profiler_metadata — Field Reference.md") ---
+# --- Adaptive profile-trimming thresholds (see "docs/profiler-metadata.md") ---
 # Wide tables blow up the AutoDDG prompt and dilute it with per-column noise, so the
 # wider the table the less we keep per column. These are deterministic, no LLM.
 WIDE_TABLE_COLUMN_THRESHOLD = 40   # at/above this, drop numeric stats per column
@@ -130,7 +130,7 @@ def build_profile_text(record: dict[str, Any]) -> str:
     numeric stats, wide tables keep only the core meaning-bearing fields and cap
     the number of columns, so the prompt stays focused on wide datasets. The
     keep/drop rules and thresholds are documented in
-    "docs/Profiler_metadata — Field Reference.md".
+    "docs/profiler-metadata.md".
     """
     pm = record.get("profiler_metadata")
     if not isinstance(pm, dict):

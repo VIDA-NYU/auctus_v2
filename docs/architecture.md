@@ -30,7 +30,7 @@ The Auctus v2 infrastructure relies on four synchronized core services to manage
 │       OpenSearch Cluster     │  │    MinIO S3 Buckets  │
 │                              │  │                      │
 │  ┌────────────────────────┐  │  │  ┌────────────────┐  │
-│  │ auctus_catalog_master  │  │  │  │ raw-profiles/  │  │
+│  │ auctus_catalog_master  │  │  │  │ *_profile.json │  │
 │  └────────────────────────┘  │  │  └────────────────┘  │
 │                              │  └──────────▲───────────┘
 │  ┌────────────────────────┐  │             │
@@ -52,7 +52,7 @@ The Auctus v2 infrastructure relies on four synchronized core services to manage
                                   └──────────────────────┘
 ```
 ### 1. FastAPI Application Gateway
-The central stateless entry point for the system. It handles user authentication, aggregates analytics, translates multi-faceted frontend UI filters into optimized OpenSearch query DSL syntax, and acts as a secure reverse-proxy for streaming raw profiling payloads.
+The central stateless entry point for the system. It translates the frontend's search filters into OpenSearch queries, serves the portal list and counts, and streams each dataset's full profile from MinIO. The API has no authentication; in the HSRN deployment it is reachable only from the NYU network (see [Deployment](deployment.md)).
 
 ### 2. OpenSearch Cluster
 The search and analytics engine houses two primary indexes optimized for different querying access patterns:
@@ -61,7 +61,7 @@ The search and analytics engine houses two primary indexes optimized for differe
 *   **`auctus_portals_metadata`**: Manages configuration state for open data portals, actively caching health parameters, harvested tracking metrics, operational anomalies, and dataset distribution counters across regional providers.
 
 ### 3. MinIO Object Storage
-An S3-compatible, localized data lake. Instead of bloating database clusters with multi-megabyte structured profiling matrices (detailed data-type evaluations, unique token counts, value distribution arrays), Auctus compresses and stores raw JSON profiling assets entirely in MinIO object buckets. Payloads are read via Just-In-Time (JIT) streaming endpoints only when a user expands a specific dataset's detailed panel.
+S3-compatible object storage. Instead of putting the large full profiles (per-column types, statistics, value distributions, sample rows) into the search index, Auctus stores each dataset's full profile as a JSON file, `<dataset_id>_profile.json`, in the `auctus-dataset-profiles` bucket. Profiles are read through a streaming endpoint only when a user opens a dataset's detail panel.
 
 ### 4. Redis & ARQ Task Queue
 An asynchronous processing environment that isolates resource-intensive operational workloads. This worker pool keeps the API completely isolated from long-running network requests, heavy CPU-bound vectorization calculations, and massive batch ingestion sequences.
@@ -81,22 +81,22 @@ Intermediate context (`autoddg_topic`, `autoddg_semantic_profile`) is persisted 
 The journey of an integrated municipal dataset progresses through four distinct lifecycle phases:
 
 ### Phase 1: Discovery & Orchestration
-The pipeline execution engine (`run_pipeline_ingest.py`) reads targeted domain configurations from native registry blueprints (e.g., `socrata.json`). It instantiates localized structural extraction drivers for specific public API schemas (Socrata, CKAN, custom regional portals) and schedules modular processing chunks across the active Redis worker pool.
+The ingestion driver (`run_pipeline_ingest.py`) reads the provider settings in `backend/config/config.json` and the list of Socrata portals in `backend/config/socrata.json`. It discovers datasets on each portal through the provider's catalog API (Socrata; a CKAN crawler exists, but no CKAN portals are configured yet) and queues one job per dataset in Redis for the ARQ workers. Datasets that are already indexed and unchanged at the source are skipped.
 
 ### Phase 2: Profiling & Embedding Generation
-An independent ARQ background thread claims an enqueued dataset task block and executes the following pipeline sequence:
+An ARQ worker picks up each queued dataset and runs these steps in order. A worker handles up to `ARQ_MAX_JOBS` datasets at a time (default 4).
 
-1.  **Ingestion**: Streams raw data from the external source, bypassing internal storage limits.
-2.  **Structuring**: Normalizes disparate column geometries, identifies spatial coordinates, and parses temporal timestamps.
-3.  **Semantic Inference**: Feeds text fields (titles, tags, and markdown descriptions) into the `all-MiniLM-L6-v2` transformer model to produce normalized floating-point text embeddings.
-4.  **Profiling**: Generates structural data frame profiles containing comprehensive data column metrics. Currently, it is using Atlas-Profiler.
-5.  **AutoDDG Description Generation**: Grounded in the freshly built profile plus an LLM-inferred semantic profile and topic, the worker calls the NYU Portkey gateway (in a background thread, since it makes several sequential blocking LLM calls) to synthesize the User-Focused and Search-Focused descriptions. This runs *before* persistence so the generated text is captured in both the MinIO profile and the trimmed search document. It is best-effort — any failure is logged and skipped without aborting the dataset.
+1.  **Metadata**: Fetches the dataset's title, description and update time from the portal.
+2.  **Sampling**: Downloads a sample of the data rather than the whole dataset: up to `max_sample_rows` rows (default 500, set in `config.json`). For Socrata this uses the SODA API, `/resource/{id}.csv?$limit=<rows>`. The dataset's download link points to the full export, `/api/v3/views/{id}/export.csv`.
+3.  **Profiling**: Profiles the sample with [atlas-profiler](https://pypi.org/project/atlas-profiler/): column types, statistics, and spatial and temporal coverage. The profiler runs in a background thread so it doesn't stall the worker's other jobs.
+4.  **AutoDDG description generation**: Grounded in the profile plus an LLM-inferred semantic profile and topic, the worker calls the NYU Portkey gateway (also in a background thread, since it makes several sequential blocking LLM calls) to write the User-Focused and Search-Focused descriptions. This runs *before* storage, so the text is saved in both the MinIO profile and the search document. It is best-effort: any failure is logged and skipped without stopping the dataset.
+5.  **Embedding**: Encodes the title and the original portal description with the `all-MiniLM-L6-v2` model into a 384-dimension vector for semantic search.
 
 ### Phase 3: Bifurcated Persistence
 To preserve memory and disk IO performance, data payloads are split across infrastructure layers simultaneously:
 
-*   The raw profiling distribution tables — now including the AutoDDG-generated descriptions and their intermediate context — are serialized to compressed JSON binaries and deposited directly into the designated **MinIO** bucket.
-*   The primary searchable properties—explicitly tracking operational indices like `domain` and `provider`, plus the `autoddg_description` and `autoddg_search_description` fields—alongside the semantic dense vectors are committed to **OpenSearch** inside the `auctus_catalog_master` index.
+*   The full profile, including the AutoDDG descriptions and their intermediate context, is saved as JSON to the **MinIO** bucket.
+*   The primary searchable properties—explicitly tracking operational indices like `domain` and `provider`, plus the `autoddg_description` and `autoddg_search_description` fields—alongside the semantic dense vectors are committed to **OpenSearch** inside the `auctus_catalog_master` index. Only a trimmed copy of the profile goes there (for example, just the name and types of each column).
 *   The worker executes a summary loop, updating tracking statistics and counter metrics inside `auctus_portals_metadata`.
 
 ### Phase 4: Consumption & Search Routing
@@ -104,4 +104,13 @@ When an end-user interacts with the React web application interface:
 
 1.  The client UI triggers a fast dynamic fetch against `/api/v1/portals`, polling active domains directly from OpenSearch to build the filter sidebar options on the fly.
 2.  Text or semantic search requests strike `/api/v1/search`. The backend applies vector scoring overlays to match intent precisely against the `auctus_catalog_master` index. The BM25 full-text arm targets a configurable description field via `DEFAULT_DESCRIPTION_SOURCE` (`original` / `ufd` / `sfd`); Compose deployments default to the AutoDDG **Search-Focused Description** (`sfd`), while the in-code fallback remains `original` to protect indices that predate AutoDDG re-ingestion.
-3.  When a user requests a granular deep-dive on a specific dataset, the UI hits the backend's detailed profile route, which uses a JIT streaming pattern to pull the raw profiling payload from **MinIO** and stream it directly back to the browser.
+3.  When a user opens a dataset's details, the UI calls `/api/datasets/{dataset_id}/profile`, which streams the full profile from **MinIO** to the browser.
+
+---
+
+## 🗂️ Catalog versions
+
+The index and bucket names above are the defaults. The backend reads them from
+`AUCTUS_INDEX_NAME` and `PROFILE_BUCKET_NAME`, so a deployment can serve another
+copy of the catalog — for example one produced by an improved profiler or
+AutoDDG — without re-ingesting. See [Catalog versions](catalog-versions.md).

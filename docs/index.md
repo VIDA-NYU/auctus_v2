@@ -4,16 +4,23 @@ Welcome to the internal engineering documentation for **Auctus v2**—our specia
 
 This platform is hosted and managed under our organization credentials to streamline catalog syncing, vector-accelerated dataset searches, and automated metadata profiling.
 
+## 🔗 Quick Links
+
+* **[Try Auctus v2](https://auctus-v2.users.hsrn.nyu.edu/):** the live system, where you can search datasets from NYC and other open data portals and see their descriptions and profiles. Reachable from the NYU network or VPN.
+* **[Source code on GitHub](https://github.com/VIDA-NYU/auctus_v2):** the backend, ingestion worker, frontend and these docs. Deployment settings are in [auctus_v2-hsrn-config](https://github.com/VIDA-NYU/auctus_v2-hsrn-config).
+
 ---
 
 ## 🧭 Document Navigation
 
 Use the top navigation bar or the sidebar menus to explore the system layout:
 
-* **[Architecture Overview](architecture.md):** A deep dive into our multi-tier infrastructure, data persistence layers (OpenSearch & MinIO), and background task worker lifecycles.
-* **[Installation & Local Setup](installation.md):** Step-by-step developer environment assembly, database initializations (`storage.initialize_os`), testing seed rules, and live data ingestion runs.
-* **[Search API Reference](api/search.md):** Automated code and docstring specifications for our vector and keyword search routing engine.
-* **[Portals API Reference](api/portals.md):** Documentation covering dynamic multi-provider registry tracking and analytics aggregation.
+* **[Architecture Overview](architecture.md):** How the services fit together (OpenSearch, MinIO, Redis/ARQ workers, AutoDDG) and how a dataset flows from a portal to the search results.
+* **[Installation & Local Setup](installation.md):** Running Auctus v2 locally with Docker Compose, either fully containerized or with the backend on your machine, and ingesting real data.
+* **[Configuration](configuration.md):** Every environment variable and pipeline setting, with defaults.
+* **[Deployment (HSRN)](deployment.md):** How images are built and published, and how the HSRN deployment at [auctus-v2.users.hsrn.nyu.edu](https://auctus-v2.users.hsrn.nyu.edu) is updated.
+* **[Catalog Versions](catalog-versions.md):** Uploading profiles and descriptions from an improved profiler or AutoDDG, and showing them on the site without re-ingesting.
+* **Reference:** the [Search](api/search.md), [Portals](api/portals.md) and [Datasets](api/datasets.md) APIs, and the [profiler metadata fields](profiler-metadata.md).
 
 ---
 
@@ -21,9 +28,9 @@ Use the top navigation bar or the sidebar menus to explore the system layout:
 
 | Service Component | Technology | Default Local Port | Purpose |
 | :--- | :--- | :--- | :--- |
-| **Frontend Web UI** | React / TailwindCSS | `5173` | Client dashboard & map interfaces |
-| **API Gateway** | FastAPI (Python) | `8000` | Gateway & dynamic payload streaming |
+| **Frontend Web UI** | React / TailwindCSS (nginx in Docker) | `5173` | Client dashboard & map interfaces |
+| **API Gateway** | FastAPI (Python) | `8000` | Search, portals and profile endpoints |
 | **Search Engine** | OpenSearch | `9200` | Core catalog index (Keyword & k-NN vector scoring) |
 | **Search Dashboard** | OpenSearch Dashboards | `5601` | Cluster administration & index visualization |
-| **Task Coordinator**| Redis / ARQ | `6379` | Asynchronous harvesting pipeline orchestration |
-| **Object Data Lake** | MinIO Storage | `9000` / `9001` | High-volume structured JSON profile matrix storage |
+| **Task Coordinator**| Redis / ARQ | `6379` | Queue for the ingestion workers |
+| **Object Storage** | MinIO | `9000` / `9001` | Full dataset profiles (JSON) |
