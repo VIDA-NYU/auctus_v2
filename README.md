@@ -1,97 +1,100 @@
-# Auctus v2 — Local Development (Overview)
+# Auctus v2
 
-Auctus v2 is a full-stack dataset discovery and search tool using OpenSearch for relevance, geospatial and temporal queries, a FastAPI backend, and a React + Vite frontend. During ingestion it also calls **AutoDDG** to automatically generate a plain-language description for every dataset (via the NYU Portkey gateway) and stores it alongside the profile.
+Auctus v2 is a dataset discovery and search tool for open data portals. It
+crawls portals such as NYC Open Data, profiles a sample of each dataset
+([atlas-profiler](https://pypi.org/project/atlas-profiler/)), generates
+plain-language descriptions with an LLM ([AutoDDG](https://pypi.org/project/autoddg/)
+via the NYU Portkey gateway), and makes everything searchable by keyword,
+meaning, location and time.
 
-This top-level README is intentionally high-level. Detailed backend setup and developer commands are maintained in the backend README: [backend/README.md](backend/README.md).
+- **Live system:** https://auctus-v2.users.hsrn.nyu.edu (NYU network or VPN)
+- **Documentation:** https://vida-nyu.github.io/auctus_v2/
+- **Deployment config:** [VIDA-NYU/auctus_v2-hsrn-config](https://github.com/VIDA-NYU/auctus_v2-hsrn-config)
 
-Prerequisites (AutoDDG)
------------------------
+**Stack:** FastAPI backend · ARQ ingestion worker (Redis) · OpenSearch (search
+index) · MinIO (full dataset profiles) · React + Vite frontend.
 
-AutoDDG is installed from PyPI (https://pypi.org/project/autoddg/) into the `arq-worker` image at build time (the `worker` target of `backend/Dockerfile`), so no separate clone is needed. One setup step remains:
+## Quick start
 
-- Provide a Portkey API key. Copy the template and fill in your key (`backend/.env` is git-ignored and must never be committed):
+Requires Docker with Docker Compose.
 
 ```bash
-cp backend/.env_sample backend/.env
-# then edit backend/.env and set PORTKEY_API_KEY=<your NYU Portkey key>
+# 1. Optional: Portkey API key for AutoDDG descriptions (skipped without it)
+cp backend/.env_sample backend/.env      # set PORTKEY_API_KEY; never commit this file
+
+# 2. Build and start everything
+docker compose up -d --build
+
+# 3. Ingest some real datasets (about 10 with the default settings)
+docker exec auctus-backend python3 run_pipeline_ingest.py
+docker logs -f auctus-arq-worker         # watch them being profiled and described
 ```
 
-Without these, ingestion still runs — the description step is simply skipped.
+Open http://localhost:5173. The search indexes are created automatically when
+the backend starts.
 
-Quick local workflow (summary)
------------------------------
+### Working on the backend
 
-- Start the core infra with Docker Compose (OpenSearch + Dashboards + MinIO + Redis + the AutoDDG worker) in `/auctus_v2`:
-
-```bash
-open -a Docker
-docker compose up -d
-```
-
-- Stop the placeholder backend container if it conflicts with port 8000:
+To run the API on your machine with hot-reload, start everything else with
+the second compose file:
 
 ```bash
-docker stop auctus-backend
-```
+docker compose -f docker-compose-local-backend.yml up -d --build
 
-- Run the backend locally for development (from the `backend/` directory):
-
-```bash
 cd backend
-# (optional) create and activate a virtualenv
-python3 -m venv .venv
-source .venv/bin/activate
-
-# install Python dependencies (one-time per venv; rerunning just skips what's already installed)
+python3 -m venv .venv && source .venv/bin/activate
 pip3 install -r requirements.txt
-
-# Initialize services and schema (requires OpenSearch reachable at http://localhost:9200)
-# Start OpenSearch/Dashboards with Docker Compose if not already running:
-#   docker compose up -d
-# Create the `auctus_catalog_master` index (the OpenSearch "table" that holds every
-# dataset's search record) with the correct mappings. Run this once before ingesting —
-# i.e. on first setup or after `docker compose down -v`.
-# WARNING: this DROPS and recreates the index, so re-running it wipes all ingested data.
-# (pip install above is safe to rerun; this one is not.)
-python3 -m storage.initialize_os
-
-# Optional: quick-start seed of synthetic data (seeds backend/data/synthetic_datasets.json)
-# Use this for demo/testing. For real ingestion from source datasets run the pipeline instead.
-python3 seed_synthetic.py
-
-# To run the backend locally after initialization:
-python3 main.py
+python3 main.py                           # http://localhost:8000
 ```
 
-The backend performs schema initialization on startup when OpenSearch is reachable. For more control you can run the schema initializer or the optional seeder manually (see the backend README).
+To work on the frontend with the Vite dev server, stop the frontend container
+first (`docker stop auctus-frontend`), then run `npm install && npm run dev` in
+`frontend/`.
 
-- Run the frontend (from `frontend/`):
+## Local services
+
+| Service | URL |
+|---|---|
+| Frontend | http://localhost:5173 |
+| Backend API | http://localhost:8000 ([OpenAPI docs](http://localhost:8000/docs)) |
+| OpenSearch | http://localhost:9200 |
+| OpenSearch Dashboards | http://localhost:5601 |
+| MinIO console | http://localhost:9001 (`minioadmin` / `minioadmin`) |
+
+## Good to know
+
+- **Ingestion limits:** `run_pipeline_ingest.py [LIMIT]` takes a maximum number
+  of datasets per portal. While `development_safeguards` is enabled in
+  `backend/config/config.json` (the default), it caps runs at 3 portals and 4
+  datasets per portal, and `LIMIT` is ignored.
+- **Re-running ingestion is safe:** datasets that are already indexed and
+  unchanged at the source are skipped.
+- **Check a dataset's AutoDDG description:**
+
+  ```bash
+  curl -s "localhost:9200/auctus_catalog_master/_doc/<dataset_id>" | python3 -c \
+    'import sys,json;print(json.load(sys.stdin)["_source"].get("autoddg_description"))'
+  ```
+
+- **Empty the catalog:** `python3 -m storage.initialize_os` (from `backend/`,
+  or via `docker exec auctus-backend ...`) **deletes** and recreates the search
+  indexes. To wipe everything, including profiles, run `docker compose down -v`.
+
+## Documentation
+
+| Topic | Page |
+|---|---|
+| How the system works | [Architecture](https://vida-nyu.github.io/auctus_v2/architecture/) |
+| Full local setup | [Installation & Setup](https://vida-nyu.github.io/auctus_v2/installation/) |
+| Environment variables and pipeline settings | [Configuration](https://vida-nyu.github.io/auctus_v2/configuration/) |
+| Images, CI and the HSRN deployment | [Deployment](https://vida-nyu.github.io/auctus_v2/deployment/) |
+| Trying new profiles or descriptions on the live site | [Catalog Versions](https://vida-nyu.github.io/auctus_v2/catalog-versions/) |
+| Search API request/response format and query logic | [backend/README.md](backend/README.md) |
+
+The documentation site is built from [`docs/`](docs/) with MkDocs and
+published automatically on every push to `main`. To preview it locally:
 
 ```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Useful service URLs
--------------------
-
-- Frontend (Vite): http://localhost:5173
-- Backend API (FastAPI): http://localhost:8000
-- OpenSearch Engine: http://localhost:9200
-- OpenSearch Dashboards: http://localhost:5601
-
-If you need additional troubleshooting, MinIO setup details, or schema internals, see the backend README at [backend/README.md](backend/README.md). For real-data ingestion run the pipeline from the `backend/` directory:
-
-```bash
-# Run the ingestion pipeline. The optional argument is LIMIT = max datasets per domain;
-# use `1` for a quick single-dataset smoke test (each dataset triggers one LLM call):
-python3 run_pipeline_ingest.py 1
-```
-
-During ingestion the `arq-worker` profiles each dataset, calls AutoDDG to generate a description, and stores it in both MinIO (full profile) and OpenSearch (`autoddg_description` field). To confirm it worked, check a stored document:
-
-```bash
-curl -s "localhost:9200/auctus_catalog_master/_doc/<dataset_id>" | python3 -c \
-  'import sys,json;print(json.load(sys.stdin)["_source"].get("autoddg_description"))'
+pip install -r docs/requirements.txt
+mkdocs serve -a 127.0.0.1:8001            # http://127.0.0.1:8001/auctus_v2/
 ```
