@@ -99,14 +99,16 @@ local, git-ignored `secrets.env` with `make secrets` and are never committed.
 ## Ingesting data on the cluster
 
 ```bash
-make ingest LIMIT=10       # queue datasets for the worker
-make logs C=worker         # follow progress
+make ingest LIMIT=1                             # quick test: 1 dataset from each of 3 portals
+make ingest LIMIT=50 PORTALS=1 SAFEGUARDS=off   # 50 datasets from NYC Open Data
+make logs C=worker                              # follow progress
 ```
 
-This runs the same ingestion driver as locally, as a Kubernetes Job. The
-[development safeguards](configuration.md#ingestion-pipeline-files) in
-`config.json` apply here too: while they're enabled, a run is capped at
-3 portals and 4 datasets per portal, whatever `LIMIT` says.
+This runs the same ingestion driver as locally, as a Kubernetes Job.
+`LIMIT`, `PORTALS` and `SAFEGUARDS=off` map to the driver's `LIMIT`,
+`--max-portals` and `--no-safeguards`. The
+[development safeguards](installation.md#ingest-real-data) cap every run at
+3 portals and 4 datasets per portal unless you pass `SAFEGUARDS=off`.
 
 To show data produced by a new profiler or AutoDDG version without
 re-ingesting, use [Catalog versions](catalog-versions.md).

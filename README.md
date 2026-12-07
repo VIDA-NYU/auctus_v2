@@ -63,10 +63,13 @@ first (`docker stop auctus-frontend`), then run `npm install && npm run dev` in
 
 ## Good to know
 
-- **Ingestion limits:** `run_pipeline_ingest.py [LIMIT]` takes a maximum number
-  of datasets per portal. While `development_safeguards` is enabled in
-  `backend/config/config.json` (the default), it caps runs at 3 portals and 4
-  datasets per portal, and `LIMIT` is ignored.
+- **Ingestion limits:** `run_pipeline_ingest.py [LIMIT] [--max-portals N] [--no-safeguards]`.
+  `LIMIT` is the maximum number of datasets per portal. By default,
+  `development_safeguards` in `backend/config/config.json` also caps runs at 3
+  portals and 4 datasets per portal; the stricter limit wins.
+  `--no-safeguards` lifts that cap for one run. Combine it with
+  `--max-portals`, or it crawls all ~60 portals. Example: `50 --max-portals 1
+  --no-safeguards` ingests 50 NYC datasets.
 - **Re-running ingestion is safe:** datasets that are already indexed and
   unchanged at the source are skipped.
 - **Check a dataset's AutoDDG description:**
