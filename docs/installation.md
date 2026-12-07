@@ -132,16 +132,30 @@ them for the worker, which samples, profiles and describes each one (see
 [Architecture](architecture.md#the-end-to-end-data-lifecycle)). From `backend/`:
 
 ```bash
-python3 run_pipeline_ingest.py [LIMIT]
+python3 run_pipeline_ingest.py [LIMIT] [--max-portals N] [--no-safeguards]
 ```
 
-`LIMIT` is the maximum number of datasets **per portal** (default 10).
+| Option | Meaning |
+|---|---|
+| `LIMIT` | Maximum datasets **per portal** (default 10) |
+| `--max-portals N` | Crawl only the first N portals in `backend/config/socrata.json` (NYC Open Data is first) |
+| `--no-safeguards` | Ignore `development_safeguards` for this run (see below) |
 
-!!! note "Development safeguards override LIMIT"
-    `backend/config/config.json` has `development_safeguards` **enabled** by
-    default: at most 3 portals per provider and 4 datasets per portal. While
-    it's enabled, `LIMIT` is ignored. A run therefore processes about 10
-    datasets. Set `"enabled": false` there to ingest more.
+`backend/config/config.json` has `development_safeguards` **enabled** by
+default. It caps every run at 3 portals and 4 datasets per portal, so nobody
+starts hundreds of LLM calls by accident. All of these are maximums, so the
+stricter value wins. The first log line shows the limits actually used.
+
+```bash
+python3 run_pipeline_ingest.py 1                                    # 1 dataset from each of 3 portals
+python3 run_pipeline_ingest.py                                      # 4 from each of 3 portals (LIMIT 10 capped to 4)
+python3 run_pipeline_ingest.py 50 --max-portals 1 --no-safeguards   # 50 datasets from NYC Open Data
+```
+
+!!! warning
+    `--no-safeguards` without `--max-portals` crawls **all** portals in the
+    registry (about 60). Even a small `LIMIT` then means hundreds of datasets,
+    each with an LLM call.
 
 The driver only queues work. Follow the worker's progress with:
 

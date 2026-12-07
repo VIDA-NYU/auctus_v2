@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import copy
 import json
@@ -283,23 +284,99 @@ async def sync_portal_metadata(domain_url: str, provider_type: str) -> None:
 	client.index(index=AUCTUS_PORTALS_INDEX_NAME, id=domain_url, body=summary_document, refresh=True)
 
 
-async def main() -> None:
+DEFAULT_LIMIT = 10
+
+
+def _positive_int(value: str) -> int:
+	try:
+		number = int(value)
+	except ValueError:
+		raise argparse.ArgumentTypeError(f"LIMIT must be a whole number, got {value!r}")
+	if number <= 0:
+		raise argparse.ArgumentTypeError(f"LIMIT must be greater than 0, got {number}")
+	return number
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+	parser = argparse.ArgumentParser(
+		description="Discover datasets on the configured portals and queue them for the ARQ worker.",
+	)
+	parser.add_argument(
+		"limit",
+		nargs="?",
+		type=_positive_int,
+		default=DEFAULT_LIMIT,
+		help=f"maximum datasets per portal (default {DEFAULT_LIMIT}). While development_safeguards "
+		"is enabled in config.json, the stricter of LIMIT and its cap applies.",
+	)
+	parser.add_argument(
+		"--max-portals",
+		type=_positive_int,
+		default=None,
+		metavar="N",
+		help="crawl at most N portals per provider, in registry order (socrata.json starts with "
+		"NYC Open Data). Combines with development_safeguards: the stricter cap applies.",
+	)
+	parser.add_argument(
+		"--no-safeguards",
+		action="store_true",
+		help="ignore development_safeguards in config.json for this run: LIMIT applies as given "
+		"and all portals are crawled unless --max-portals is set.",
+	)
+	return parser.parse_args(argv)
+
+
+def _plural(count: int, word: str) -> str:
+	return f"{count} {word}" + ("" if count == 1 else "s")
+
+
+def resolve_ingest_limits(
+	limit: int,
+	safeguards_cfg: dict[str, Any],
+	no_safeguards: bool,
+	max_portals: int | None = None,
+) -> tuple[int, int | None, str]:
+	"""Return (datasets per portal, max portals per provider or None, description for the log).
+
+	development_safeguards in config.json is the safe default. It and LIMIT /
+	--max-portals are all maximums, so while it is active the stricter value wins. It
+	can be lifted for a single run with --no-safeguards, without editing config.json.
+	"""
+	configured = bool(safeguards_cfg.get("enabled", False))
+	max_domains = int(safeguards_cfg.get("max_domains_per_provider", 0))
+	max_datasets = int(safeguards_cfg.get("max_datasets_per_domain", 0))
+
+	active = configured and not no_safeguards
+
+	per_portal = min(limit, max_datasets) if active and max_datasets > 0 else limit
+	portal_caps = [cap for cap in (max_portals, max_domains if active and max_domains > 0 else None) if cap]
+	portals = min(portal_caps) if portal_caps else None
+
+	if active:
+		notes = []
+		if per_portal < limit:
+			notes.append(f"LIMIT={limit} capped to {per_portal}")
+		if max_portals and portals is not None and portals < max_portals:
+			notes.append(f"--max-portals={max_portals} capped to {portals}")
+		capped = "".join(f"; {note}" for note in notes)
+		reason = f"development_safeguards on{capped}; pass --no-safeguards to lift"
+	elif configured:
+		reason = "development_safeguards lifted by --no-safeguards"
+	else:
+		reason = "development_safeguards disabled in config.json"
+
+	portals_text = f"at most {_plural(portals, 'portal')} per provider" if portals else "all portals"
+	return per_portal, portals, f"{_plural(per_portal, 'dataset')} per portal, {portals_text} ({reason})"
+
+
+async def main(argv: list[str] | None = None) -> None:
 	"""Discover datasets by provider/domain, dedupe by timestamp, and enqueue heavy jobs to ARQ."""
+	args = parse_args(argv)
 	logging.basicConfig(
 		level=logging.INFO,
 		format="%(asctime)s %(levelname)s %(name)s - %(message)s",
 	)
 
-	LIMIT = 10
-	if len(sys.argv) > 1:
-		try:
-			LIMIT = int(sys.argv[1])
-		except (TypeError, ValueError):
-			LIMIT = 10
-	if LIMIT <= 0:
-		LIMIT = 10
-
-	LOGGER.info("Per-domain ingest target limit: %d datasets", LIMIT)
 	LOGGER.info("Initializing OpenSearch index state")
 	init_db()
 
@@ -317,16 +394,15 @@ async def main() -> None:
 	max_sample_bytes = int(pipeline_settings.get("max_sample_bytes", 2_100_000))
 	http_timeout_seconds = float(pipeline_settings.get("http_timeout_seconds", 30.0))
 	development_safeguards = pipeline_settings.get("development_safeguards", {})
-	safeguards_enabled = bool(development_safeguards.get("enabled", False))
-	max_domains_per_provider = int(development_safeguards.get("max_domains_per_provider", 0))
-	max_datasets_per_domain = int(development_safeguards.get("max_datasets_per_domain", 0))
-
-	if safeguards_enabled:
-		LOGGER.info(
-			"Development safeguards enabled (max_domains_per_provider=%d, max_datasets_per_domain=%d)",
-			max_domains_per_provider,
-			max_datasets_per_domain,
-		)
+	if not isinstance(development_safeguards, dict):
+		development_safeguards = {}
+	domain_dataset_limit, max_domains_per_provider, limits_text = resolve_ingest_limits(
+		args.limit,
+		development_safeguards,
+		args.no_safeguards,
+		args.max_portals,
+	)
+	LOGGER.info("Ingest limits: %s", limits_text)
 
 	redis_host = os.getenv("REDIS_HOST", "localhost")
 	redis_port = int(os.getenv("REDIS_PORT", "6379"))
@@ -344,7 +420,7 @@ async def main() -> None:
 				continue
 
 			domain_pool = resolve_provider_domains(provider_key, provider_cfg)
-			if safeguards_enabled and max_domains_per_provider > 0:
+			if max_domains_per_provider:
 				domain_pool = domain_pool[:max_domains_per_provider]
 
 			if not domain_pool:
@@ -354,10 +430,6 @@ async def main() -> None:
 			LOGGER.info("Provider %s resolved %d domains", provider_key, len(domain_pool))
 
 			for domain_index, domain_url in enumerate(domain_pool, start=1):
-				domain_dataset_limit = LIMIT
-				if safeguards_enabled and max_datasets_per_domain > 0:
-					domain_dataset_limit = max_datasets_per_domain
-
 				LOGGER.info(
 					"Provider %s domain %d/%d: %s (dataset limit=%d)",
 					provider_key,

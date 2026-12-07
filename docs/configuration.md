@@ -84,7 +84,7 @@ it to the backend.
 | `pipeline_settings.max_sample_rows` | `500` | Rows downloaded per dataset for profiling |
 | `pipeline_settings.max_sample_bytes` | `2100000` | Size cap on each sample |
 | `pipeline_settings.http_timeout_seconds` | `30.0` | Timeout for requests to the portals |
-| `pipeline_settings.development_safeguards` | enabled, 3 portals, 4 datasets per portal | Caps a run for development. **While enabled, it replaces the `LIMIT` argument.** |
+| `pipeline_settings.development_safeguards` | enabled, 3 portals, 4 datasets per portal | Default cap on every ingest run. The stricter of this and the command-line limits applies. Lift it for one run with `--no-safeguards` ([details](installation.md#ingest-real-data)). |
 
 Both files are copied into the backend and worker images, so changes need an
 image rebuild (`docker compose up -d --build`, or a new CI build for HSRN).
