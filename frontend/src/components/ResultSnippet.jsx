@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
+import RichDescription from './RichDescription'
 
 /**
  * ResultSnippet displays a single dataset result.
@@ -39,12 +40,11 @@ export function ResultSnippet({ dataset }) {
           {domain && (
             <p className="mt-0.5 text-sm text-slate-500">{domain}</p>
           )}
-          <p
+          <RichDescription
             ref={descriptionRef}
+            text={description}
             className={`mt-2 text-sm text-slate-600 leading-relaxed ${expanded ? '' : 'line-clamp-3'}`}
-          >
-            {description}
-          </p>
+          />
           {(overflows || expanded) && (
             <button
               type="button"
