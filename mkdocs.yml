@@ -33,6 +33,7 @@ nav:
   - Architecture: architecture.md
   - Installation & Setup: installation.md
   - Configuration: configuration.md
+  - Providers: providers.md
   - Deployment (HSRN): deployment.md
   - Catalog Versions: catalog-versions.md
   - Reference:

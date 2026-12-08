@@ -108,6 +108,8 @@ DATASETS_MAPPING = {
             **GENERATED_DESCRIPTION_FIELD_MAPPINGS,
             "source": {"type": "keyword"},
             "download_url": {"type": "keyword", "index": False},
+            # The dataset's page on its portal (see providers/).
+            "landing_page_url": {"type": "keyword", "index": False},
             "socrata_updated_at": {
                 "type": "date",
                 "format": "strict_date_optional_time||yyyy-MM-dd",
@@ -303,7 +305,13 @@ def init_db():
             try:
                 client.indices.put_mapping(
                     index=AUCTUS_INDEX_NAME,
-                    body={"properties": {"domain": {"type": "keyword"}, "provider": {"type": "keyword"}}},
+                    body={
+                        "properties": {
+                            "domain": {"type": "keyword"},
+                            "provider": {"type": "keyword"},
+                            "landing_page_url": {"type": "keyword", "index": False},
+                        }
+                    },
                 )
             except Exception as exc:
                 logger.debug("Could not update dataset index mapping with portal fields: %s", exc)

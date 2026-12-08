@@ -1,0 +1,37 @@
+"""The template every data-portal provider follows.
+
+A provider is a portal *platform* (Socrata, CKAN, ...), not a single portal:
+one provider serves many portals (data.cityofnewyork.us, data.cityofchicago.org,
+...). Each provider lives in its own module in this package and subclasses
+``Provider``. See ``providers/__init__.py`` for how to add one.
+"""
+
+from __future__ import annotations
+
+
+class Provider:
+    """Base class for a portal platform.
+
+    Subclasses set ``name`` and ``label`` and override the methods their
+    platform supports. A method that isn't overridden returns nothing, so a
+    new provider can start small (e.g. links only) and grow.
+    """
+
+    #: Key used in config.json (``active_providers``, ``providers``) and stored
+    #: in each dataset record's ``provider`` field. Lowercase, no spaces.
+    name: str = ""
+
+    #: Human-readable platform name, e.g. "Socrata".
+    label: str = ""
+
+    async def discover(self, domain: str, limit: int) -> list[str]:
+        """Return up to ``limit`` dataset IDs published on the portal ``domain``."""
+        return []
+
+    def landing_page_url(self, domain: str, dataset_id: str) -> str | None:
+        """URL of the dataset's page on its portal, for people to open."""
+        return None
+
+    def download_url(self, domain: str, dataset_id: str) -> str | None:
+        """URL that downloads the full dataset (e.g. as CSV)."""
+        return None

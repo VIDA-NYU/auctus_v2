@@ -1,5 +1,7 @@
 import React, { useMemo } from 'react'
 import { useDatasetProfile } from '../hooks/useDatasetProfile.js'
+import { Download, ExternalLink } from 'lucide-react'
+import RichDescription from './RichDescription'
 
 function parseCsvString(csv) {
   if (!csv || typeof csv !== 'string') return null
@@ -127,8 +129,38 @@ export default function DatasetDetail({ dataset }) {
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-lg font-semibold text-slate-900">{dataset.title || dataset.name || dataset.id}</h2>
-        <p className="mt-2 text-sm text-slate-700 whitespace-pre-wrap">{dataset.description || dataset.summary || 'No description available.'}</p>
+        <div className="flex items-start justify-between gap-4">
+          <h2 className="text-lg font-semibold text-slate-900">{dataset.title || dataset.name || dataset.id}</h2>
+          {dataset.download_url && (
+            <a
+              href={dataset.download_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[#64518c] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#4b3d6a] focus:outline-none focus:ring-2 focus:ring-[#64518c] focus:ring-offset-2"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              Download
+            </a>
+          )}
+        </div>
+        {dataset.landing_page_url && (
+          <p className="mt-1 text-sm text-slate-500">
+            View on{' '}
+            <a
+              href={dataset.landing_page_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-medium text-[#64518c] underline hover:text-[#4b3d6a]"
+            >
+              {dataset.domain || 'the original portal'}
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
+          </p>
+        )}
+        <RichDescription
+          text={dataset.description || dataset.summary || 'No description available.'}
+          className="mt-2 text-sm text-slate-700 whitespace-pre-wrap"
+        />
       </div>
 
       <div className="flex flex-wrap items-center gap-2">

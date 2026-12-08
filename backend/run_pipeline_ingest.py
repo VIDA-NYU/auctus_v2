@@ -17,8 +17,7 @@ import httpx
 from arq.connections import RedisSettings, create_pool
 from dateutil.parser import parse as parse_datetime
 
-from crawlers.ckan.crawler import discover_ckan_datasets
-from crawlers.socrata.crawler import discover_socrata_datasets
+from providers import get_provider
 from storage.opensearch_client import AUCTUS_INDEX_NAME, AUCTUS_PORTALS_INDEX_NAME, get_client, init_db
 
 LOGGER = logging.getLogger(__name__)
@@ -105,15 +104,12 @@ def resolve_provider_domains(provider_type: str, provider_cfg: dict[str, Any]) -
 
 
 async def discover_datasets_for_provider(provider_type: str, domain_url: str, max_datasets: int) -> list[str]:
-	"""Provider discovery factory: dispatch domain crawl to the matching engine."""
-	provider = provider_type.lower()
-	if provider == "socrata":
-		return await discover_socrata_datasets(domain=domain_url, limit=max_datasets)
-	if provider == "ckan":
-		return await discover_ckan_datasets(domain=domain_url, limit=max_datasets)
-
-	LOGGER.warning("Provider engine for %s is not implemented yet. Skipping.", provider_type)
-	return []
+	"""Find dataset IDs on one portal using its provider (see providers/)."""
+	provider = get_provider(provider_type)
+	if provider is None:
+		LOGGER.warning("No provider registered for %s (see backend/providers/). Skipping.", provider_type)
+		return []
+	return await provider.discover(domain_url, max_datasets)
 
 
 def isolate_search_payload(comprehensive_record: dict[str, Any]) -> dict[str, Any]:
@@ -241,6 +237,8 @@ async def fetch_socrata_update_timestamp(
 
 def build_dataset_meta(
 	dataset_id: str,
+	provider: str,
+	domain: str,
 	base_url: str,
 	fallback_bbox: list[float],
 	spatial_label: str,
@@ -252,6 +250,8 @@ def build_dataset_meta(
 	"""Build the payload handed to the ARQ worker."""
 	return {
 		"dataset_id": dataset_id,
+		"provider": provider,
+		"domain": domain,
 		"base_url": base_url,
 		"fallback_bbox": fallback_bbox,
 		"spatial_label": spatial_label,
@@ -513,6 +513,8 @@ async def main(argv: list[str] | None = None) -> None:
 
 					dataset_meta = build_dataset_meta(
 						dataset_id=dataset_id,
+						provider=provider_key,
+						domain=domain_url,
 						base_url=base_url,
 						fallback_bbox=fallback_bbox,
 						spatial_label=spatial_label,
@@ -521,8 +523,6 @@ async def main(argv: list[str] | None = None) -> None:
 						http_timeout_seconds=http_timeout_seconds,
 						socrata_updated_at=socrata_updated_at,
 					)
-					dataset_meta["provider"] = provider_key
-					dataset_meta["domain"] = domain_url
 
 					await redis_pool.enqueue_job("process_dataset_task", dataset_meta)
 					LOGGER.info("🚀 Enqueued dataset %s to ARQ background worker.", dataset_id)

@@ -15,6 +15,7 @@ from functools import lru_cache
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from providers import add_dataset_links
 from storage.opensearch_client import (
     AUCTUS_INDEX_NAME,
     DEFAULT_DESCRIPTION_SOURCE,
@@ -235,6 +236,8 @@ async def search(req: SearchQueryRequest):
                     if isinstance(c, dict) and "plot" in c:
                         c.pop("plot", None)
 
+        # Records indexed before links were stored get them from their provider.
+        add_dataset_links(src)
         results.append(src)
 
     aggregations = resp.get("aggregations", {})

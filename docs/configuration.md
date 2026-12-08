@@ -78,7 +78,7 @@ it to the backend.
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `active_providers` | `["socrata", "ckan"]` | Providers to crawl |
+| `active_providers` | `["socrata", "ckan"]` | [Providers](providers.md) to crawl |
 | `providers.socrata.registry_file` | `socrata.json` | List of Socrata portals, in `backend/config/` |
 | `providers.ckan.domains` | `[]` | CKAN portals to crawl (none yet) |
 | `pipeline_settings.max_sample_rows` | `500` | Rows downloaded per dataset for profiling |

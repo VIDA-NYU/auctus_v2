@@ -309,6 +309,7 @@ def publish_from(version: str, folder: Path, replace: bool) -> None:
     # Imported here, not at module level: these pull in the profiler, pandas and
     # the embedding model, which list/delete/export don't need.
     from opensearchpy import helpers
+    from providers import add_dataset_links
     from run_pipeline_ingest import isolate_search_payload
     from storage.arq_worker import attach_embedding, get_embedding_model
     from storage.opensearch_client import DATASETS_MAPPING
@@ -328,7 +329,11 @@ def publish_from(version: str, folder: Path, replace: bool) -> None:
                 bucket_name, path.name, io.BytesIO(data), len(data),
                 content_type="application/json",
             )
-            document = attach_embedding(isolate_search_payload(profile), model=model)
+            # Profiles are uploaded unchanged; links missing from them (older
+            # profiles, or tools that don't write them) go into the search doc.
+            document = attach_embedding(
+                add_dataset_links(isolate_search_payload(profile)), model=model,
+            )
             yield {"_index": index_name, "_id": profile["id"], "_source": document}
 
     indexed, errors = helpers.bulk(

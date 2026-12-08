@@ -27,6 +27,8 @@ from atlas_profiler import process_dataset
 from dateutil.parser import parse as parse_datetime
 import httpx
 
+from providers.socrata import export_csv_url
+
 LOGGER = logging.getLogger("crawlers.socrata.transformer")
 
 # Configuration defaults (can be overridden from backend/config/config.json)
@@ -168,7 +170,7 @@ def socrata_sample_csv_url(base_url: str, dataset_id: str, max_rows: int) -> str
 
 def socrata_export_csv_url(base_url: str, dataset_id: str) -> str:
     """Full CSV export of the dataset, stored as the record's download link."""
-    return f"{base_url.rstrip('/')}/api/v3/views/{dataset_id}/export.csv"
+    return export_csv_url(base_url, dataset_id)
 
 
 async def fetch_socrata_metadata(client: httpx.AsyncClient, dataset_id: str, base_url: str) -> dict[str, Any]:
