@@ -39,8 +39,9 @@ export default function SearchBar({ value, onChange, onSearch, showLogo = false,
       {showLogo && (
         <Link
           to="/"
-          className="flex-shrink-0 font-bold text-lg text-[#64518c] hover:text-[#56457a] transition-colors"
+          className="flex flex-shrink-0 items-center gap-2 font-bold text-lg text-[#64518c] hover:text-[#56457a] transition-colors"
         >
+          <img src="/auctus-logo.min.56edd9aa.svg" alt="" aria-hidden="true" className="h-7 w-7 object-contain" />
           AUCTUS
         </Link>
       )}
