@@ -89,13 +89,19 @@ don't need to re-ingest after a deploy.
    always records what is running. To roll back, revert that commit and
    `make deploy` again.
 
-### One-off steps after some releases
+### Releases that change what is stored
 
-Some changes need existing data to be updated once, after deploying:
+When a release adds or changes fields in the stored records (for example
+dataset size or spatial coverage), existing data doesn't get them on its own.
+Regenerate the catalog after deploying:
 
-| Release | Run once | What it does |
-|---|---|---|
-| Spatial coverage from real data | `kubectl -n auctus-v2 exec deploy/worker -c worker -- python3 fix_spatial_coverage.py --apply` | Removes the default New York City box that older ingests gave datasets without locations, and rebuilds every dataset's coverage from its stored profile. Run without `--apply` first to see the changes. Add `--version <name>` for a catalog version other than `master`. |
+```bash
+make reset-index      # empties the search index (asks for confirmation)
+make ingest LIMIT=…   # re-ingests; profiles in MinIO are overwritten
+```
+
+Re-ingesting regenerates the AutoDDG descriptions too, so it makes LLM calls
+for every dataset.
 
 Settings (index names, description source, CORS, …) live in
 `k8s/config.yaml` in the config repo. Secrets (Portkey key, MinIO credentials)

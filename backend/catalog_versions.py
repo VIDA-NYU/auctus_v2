@@ -331,8 +331,9 @@ def publish_from(version: str, folder: Path, replace: bool) -> None:
                 content_type="application/json",
             )
             # Profiles are uploaded unchanged. The search doc gets links missing
-            # from them, and spatial coverage rebuilt from the profiler output
-            # (older profiles carry a placeholder box).
+            # from them, and spatial coverage rebuilt from the profiler output,
+            # so the spatial filter matches what the profiler found whatever
+            # tool wrote the profile.
             document = attach_embedding(
                 add_dataset_links(isolate_search_payload(with_recomputed_coverage(profile))),
                 model=model,

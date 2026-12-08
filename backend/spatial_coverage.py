@@ -18,8 +18,7 @@ spatial filter matches against them. ``bbox`` is one box enclosing all areas.
 If profiling found no locations, the box from the sample's latitude/longitude
 columns is used. If there is none either, the record has **no**
 ``spatial_coverage``: a dataset without locations doesn't match any spatial
-filter. (Records used to get a default New York City box instead; see
-``fix_spatial_coverage.py``.)
+filter.
 
 Boxes here are ``[min_lon, min_lat, max_lon, max_lat]``.
 """
@@ -27,13 +26,6 @@ Boxes here are ``[min_lon, min_lat, max_lon, max_lat]``.
 from __future__ import annotations
 
 from typing import Any
-
-# Default box that older ingests stored when no location was found, and the
-# whole-world default before that. Neither says anything about the data.
-PLACEHOLDER_BBOXES = (
-    (-74.259, 40.477, -73.7, 40.917),
-    (-180.0, -90.0, 180.0, 90.0),
-)
 
 # Smallest box side, in degrees (~10 m). A cluster of a single point has zero
 # width, which isn't a valid polygon.
@@ -51,13 +43,6 @@ def valid_box(box: Any) -> bool:
         -180.0 <= min_lon <= max_lon <= 180.0
         and -90.0 <= min_lat <= max_lat <= 90.0
     )
-
-
-def is_placeholder(box: Any) -> bool:
-    if not valid_box(box):
-        return False
-    values = tuple(round(float(v), 6) for v in box)
-    return any(values == placeholder for placeholder in PLACEHOLDER_BBOXES)
 
 
 def _envelope_to_box(envelope: Any) -> list[float] | None:
@@ -123,7 +108,7 @@ def coverage_boxes(profiler_metadata: Any, sample_box: Any = None) -> list[list[
     boxes = profiler_boxes(profiler_metadata)
     if boxes:
         return boxes
-    if valid_box(sample_box) and not is_placeholder(sample_box):
+    if valid_box(sample_box):
         return [[float(v) for v in sample_box]]
     return []
 
@@ -164,8 +149,8 @@ def build_spatial_coverage(boxes: list[list[float]], label: str | None = None) -
 def coverage_for_record(record: dict[str, Any], sample_box: Any = None) -> dict[str, Any] | None:
     """Recompute ``spatial_coverage`` for a stored record from its profile.
 
-    ``sample_box`` defaults to ``profiler_metadata.spatial_bbox`` (where older
-    records kept the chosen box), ignoring the placeholder boxes.
+    ``sample_box`` defaults to ``profiler_metadata.spatial_bbox``, the box
+    found in the sample's latitude/longitude columns.
     """
     profiler_metadata = record.get("profiler_metadata")
     if sample_box is None and isinstance(profiler_metadata, dict):
@@ -175,13 +160,8 @@ def coverage_for_record(record: dict[str, Any], sample_box: Any = None) -> dict[
 
 
 def with_recomputed_coverage(record: dict[str, Any]) -> dict[str, Any]:
-    """A copy of ``record`` with ``spatial_coverage`` rebuilt from its profile,
-    and a placeholder ``profiler_metadata.spatial_bbox`` removed."""
+    """A copy of ``record`` with ``spatial_coverage`` rebuilt from its profile."""
     record = dict(record)
-    profiler_metadata = record.get("profiler_metadata")
-    if isinstance(profiler_metadata, dict) and is_placeholder(profiler_metadata.get("spatial_bbox")):
-        record["profiler_metadata"] = {k: v for k, v in profiler_metadata.items() if k != "spatial_bbox"}
-
     coverage = coverage_for_record(record)
     if coverage:
         record["spatial_coverage"] = coverage
