@@ -26,10 +26,30 @@ DEFAULT_FALLBACK_BBOX = [-74.259, 40.477, -73.7, 40.917]
 
 
 def load_runtime_config() -> dict[str, Any]:
-	"""Load runtime settings from backend/config/config.json."""
-	cfg_path = Path(__file__).parent / "config" / "config.json"
+	"""Load runtime settings from backend/config/config.json, or from the file AUCTUS_CONFIG names.
+
+	AUCTUS_CONFIG may be absolute or relative to backend/config (e.g. ``nyc_demo.json``).
+	"""
+	cfg_path = Path(__file__).parent / "config" / os.getenv("AUCTUS_CONFIG", "config.json")
+	LOGGER.info("Runtime config: %s", cfg_path)
 	with open(cfg_path, "r", encoding="utf-8") as fh:
 		return json.load(fh)
+
+
+def load_ids_file(ids_file: str, domain_url: str) -> list[str] | None:
+	"""Read a fixed, ordered list of dataset ids for one domain from a snapshot file.
+
+	The file is JSON: {"domain": ..., "snapshot_date": ..., "ids": [...]}; other keys
+	(e.g. "excluded") are notes and ignored. Returns None
+	when the file is for another domain, so that domain falls back to discovery.
+	"""
+	path = resolve_registry_file_path(ids_file)
+	with open(path, "r", encoding="utf-8") as fh:
+		payload = json.load(fh)
+	if payload.get("domain") != domain_url:
+		return None
+	LOGGER.info("Using fixed ids from %s (snapshot %s, %d ids)", path, payload.get("snapshot_date"), len(payload["ids"]))
+	return list(payload["ids"])
 
 
 def resolve_registry_file_path(registry_file: str) -> Path:
@@ -439,11 +459,17 @@ async def main(argv: list[str] | None = None) -> None:
 					domain_dataset_limit,
 				)
 
-				dataset_ids = await discover_datasets_for_provider(
-					provider_type=provider_key,
-					domain_url=domain_url,
-					max_datasets=domain_dataset_limit,
-				)
+				fixed_ids = None
+				if provider_cfg.get("ids_file"):
+					fixed_ids = load_ids_file(str(provider_cfg["ids_file"]), domain_url)
+				if fixed_ids is not None:
+					dataset_ids = fixed_ids[:domain_dataset_limit]
+				else:
+					dataset_ids = await discover_datasets_for_provider(
+						provider_type=provider_key,
+						domain_url=domain_url,
+						max_datasets=domain_dataset_limit,
+					)
 				if not dataset_ids:
 					continue
 
