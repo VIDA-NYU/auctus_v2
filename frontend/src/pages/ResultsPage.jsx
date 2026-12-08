@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { MapContainer, Rectangle, TileLayer, useMap, useMapEvents } from 'react-leaflet'
 import { useSearch } from '../hooks/useSearch'
+import { usePortals } from '../hooks/usePortals'
 import { ResultSnippet } from '../components/ResultSnippet'
 import SearchBar from '../components/ui/SearchBar'
 import FilterDropdown from '../components/ui/FilterDropdown'
@@ -12,19 +13,6 @@ const FILTER_CATEGORIES = [
   { id: 'dataType', label: 'Data Types' },
   { id: 'date', label: 'Temporal' },
   { id: 'location', label: 'Spatial' },
-]
-
-const SOURCE_OPTIONS = [
-  'Socrata',
-  'CKAN',
-  'Local',
-  'NYC Open Data',
-  'World Bank',
-  'Zenodo',
-  'CAL FIRE',
-  'Inside Airbnb',
-  'European Central Bank',
-  'Our World in Data',
 ]
 
 const TYPE_OPTIONS = ['spatial', 'numerical', 'temporal', 'categorical']
@@ -63,6 +51,7 @@ function ResultsPage() {
     bbox: null,
   })
   const [selectedDataset, setSelectedDataset] = useState(null)
+  const portals = usePortals()
 
   const query = useMemo(() => searchParams.get('q') || '', [searchParams])
 
@@ -99,6 +88,13 @@ function ResultsPage() {
   }, [query, filtersFromParams])
 
   const { results, loading, error, totalResults } = useSearch(query, filtersFromParams)
+
+  // Keep sources already in the URL visible even if the portal list doesn't
+  // have them (e.g. an old link), so they can still be unticked.
+  const sourceOptions = useMemo(() => {
+    const selected = Array.isArray(editFilters.source) ? editFilters.source : []
+    return [...portals, ...selected.filter((s) => !portals.includes(s))]
+  }, [portals, editFilters.source])
 
   useEffect(() => {
     if (Array.isArray(results) && results.length > 0) {
@@ -177,7 +173,7 @@ function ResultsPage() {
               >
                 {id === 'source' && (
                   <div className="grid min-w-72 grid-cols-2 gap-3">
-                    {SOURCE_OPTIONS.map((opt) => (
+                    {sourceOptions.map((opt) => (
                       <label key={opt} className="inline-flex cursor-pointer items-center gap-2 text-sm hover:text-[#64518c]">
                         <input
                           type="checkbox"
