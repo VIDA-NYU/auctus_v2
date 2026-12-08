@@ -46,6 +46,8 @@ These choose which copy of the catalog is read and written. See
 |---|---|---|
 | `DEFAULT_DESCRIPTION_SOURCE` | `original` | Which description the keyword (BM25) search ranks on: `original` (portal description), `ufd` (AutoDDG user-focused) or `sfd` (AutoDDG search-focused). The compose files and HSRN set `sfd`. |
 | `ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:5174` | Comma-separated origins allowed to call the API from a browser (CORS) |
+| `NOMINATIM_URL` | `https://nominatim.openstreetmap.org` | Geocoder used to find places by name in the Spatial filter ([Places API](api/places.md)). Place names users type are sent to this server. |
+| `NOMINATIM_USER_AGENT` | `Auctus/2 (+https://github.com/VIDA-NYU/auctus_v2)` | How the backend identifies itself to the geocoder, as Nominatim's usage policy requires |
 
 ### Ingestion worker
 
