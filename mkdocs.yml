@@ -35,6 +35,7 @@ nav:
   - Configuration: configuration.md
   - Deployment (HSRN): deployment.md
   - Catalog Versions: catalog-versions.md
+  - NYC Open Data demo: nyc-demo.md
   - Reference:
       - Search API: api/search.md
       - Portals API: api/portals.md
