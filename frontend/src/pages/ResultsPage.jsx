@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { MapContainer, Rectangle, TileLayer, useMap, useMapEvents } from 'react-leaflet'
 import { useSearch } from '../hooks/useSearch'
+import { usePortals } from '../hooks/usePortals'
 import { ResultSnippet } from '../components/ResultSnippet'
 import SearchBar from '../components/ui/SearchBar'
 import FilterDropdown from '../components/ui/FilterDropdown'
+import BBoxPickerMap from '../components/BBoxPickerMap'
 import DatasetResults from '../components/DatasetResults'
 
 const FILTER_CATEGORIES = [
@@ -14,42 +15,7 @@ const FILTER_CATEGORIES = [
   { id: 'location', label: 'Spatial' },
 ]
 
-const SOURCE_OPTIONS = [
-  'Socrata',
-  'CKAN',
-  'Local',
-  'NYC Open Data',
-  'World Bank',
-  'Zenodo',
-  'CAL FIRE',
-  'Inside Airbnb',
-  'European Central Bank',
-  'Our World in Data',
-]
-
 const TYPE_OPTIONS = ['spatial', 'numerical', 'temporal', 'categorical']
-
-function MapClickTarget({ onBBoxChange }) {
-  const clicksRef = useRef([])
-  useMap()
-
-  useMapEvents({
-    click(e) {
-      clicksRef.current.push([e.latlng.lng, e.latlng.lat])
-      if (clicksRef.current.length === 2) {
-        const [a, b] = clicksRef.current
-        const minLon = Math.min(a[0], b[0])
-        const minLat = Math.min(a[1], b[1])
-        const maxLon = Math.max(a[0], b[0])
-        const maxLat = Math.max(a[1], b[1])
-        onBBoxChange([minLon, minLat, maxLon, maxLat])
-        clicksRef.current = []
-      }
-    },
-  })
-
-  return null
-}
 
 function ResultsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -63,6 +29,7 @@ function ResultsPage() {
     bbox: null,
   })
   const [selectedDataset, setSelectedDataset] = useState(null)
+  const portals = usePortals()
 
   const query = useMemo(() => searchParams.get('q') || '', [searchParams])
 
@@ -99,6 +66,13 @@ function ResultsPage() {
   }, [query, filtersFromParams])
 
   const { results, loading, error, totalResults } = useSearch(query, filtersFromParams)
+
+  // Keep sources already in the URL visible even if the portal list doesn't
+  // have them (e.g. an old link), so they can still be unticked.
+  const sourceOptions = useMemo(() => {
+    const selected = Array.isArray(editFilters.source) ? editFilters.source : []
+    return [...portals, ...selected.filter((s) => !portals.includes(s))]
+  }, [portals, editFilters.source])
 
   useEffect(() => {
     if (Array.isArray(results) && results.length > 0) {
@@ -177,7 +151,7 @@ function ResultsPage() {
               >
                 {id === 'source' && (
                   <div className="grid min-w-72 grid-cols-2 gap-3">
-                    {SOURCE_OPTIONS.map((opt) => (
+                    {sourceOptions.map((opt) => (
                       <label key={opt} className="inline-flex cursor-pointer items-center gap-2 text-sm hover:text-[#64518c]">
                         <input
                           type="checkbox"
@@ -244,30 +218,7 @@ function ResultsPage() {
 
                 {id === 'location' && (
                   <div className="flex min-w-72 flex-col gap-3">
-                    <div className="h-56 w-full overflow-hidden rounded-xl border border-slate-200">
-                      <MapContainer
-                        center={[40.7128, -74.006]}
-                        zoom={10}
-                        className="h-full w-full"
-                        whenReady={(mapInstance) => {
-                          setTimeout(() => mapInstance.target.invalidateSize(), 100)
-                        }}
-                      >
-                        <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-                        <MapClickTarget onBBoxChange={(bb) => updateEditFilter('bbox', bb)} />
-                        {editFilters.bbox ? (
-                          <Rectangle
-                            bounds={[
-                              [editFilters.bbox[1], editFilters.bbox[0]],
-                              [editFilters.bbox[3], editFilters.bbox[2]],
-                            ]}
-                          />
-                        ) : null}
-                      </MapContainer>
-                    </div>
-                    <p className="px-1 text-xs text-slate-500">
-                      Click two points on the map to draw a bounding box.
-                    </p>
+                    <BBoxPickerMap bbox={editFilters.bbox} onChange={(bb) => updateEditFilter('bbox', bb)} />
                   </div>
                 )}
               </FilterDropdown>

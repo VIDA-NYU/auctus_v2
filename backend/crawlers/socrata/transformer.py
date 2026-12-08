@@ -13,19 +13,22 @@ import csv
 import json
 import logging
 import math
-import random
 import re
 import tempfile
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Awaitable, Callable, TypeVar
+from typing import Any
 
 import pandas as pd
 from atlas_profiler import process_dataset
 from dateutil.parser import parse as parse_datetime
 import httpx
+
+from http_retry import SourceUnavailableError, with_http_retries as _with_http_retries
+from providers.socrata import export_csv_url
+from spatial_coverage import build_spatial_coverage, coverage_boxes
 
 LOGGER = logging.getLogger("crawlers.socrata.transformer")
 
@@ -33,57 +36,6 @@ LOGGER = logging.getLogger("crawlers.socrata.transformer")
 DEFAULT_MAX_SAMPLE_ROWS = 500
 DEFAULT_MAX_SAMPLE_BYTES = 2 * 1024 * 1024
 DEFAULT_HTTP_TIMEOUT_SECONDS = 30.0
-
-# Quick in-request retries for temporary portal errors. Socrata portals return
-# 503 intermittently; a failed request is often fine a few seconds later.
-# Longer outages are retried at the job level by the ARQ worker.
-HTTP_RETRY_ATTEMPTS = 3
-HTTP_RETRY_BASE_DELAY_SECONDS = 2.0
-
-_T = TypeVar("_T")
-
-
-class SourceUnavailableError(RuntimeError):
-    """The portal could not provide a dataset's metadata or sample right now.
-
-    Raised after retries are exhausted for temporary errors (5xx, 429,
-    timeouts, connection errors), and for permanent ones such as 404. The
-    worker treats it as "try again later" and never stores a partial record.
-    """
-
-    def __init__(self, message: str, *, transient: bool) -> None:
-        super().__init__(message)
-        self.transient = transient
-
-
-def _is_transient_http_error(exc: BaseException) -> bool:
-    if isinstance(exc, httpx.HTTPStatusError):
-        status = exc.response.status_code
-        return status == 429 or status >= 500
-    return isinstance(exc, httpx.TransportError)  # timeouts, connection errors
-
-
-async def _with_http_retries(what: str, request: Callable[[], Awaitable[_T]]) -> _T:
-    """Run an HTTP request, retrying temporary failures with backoff.
-
-    Raises SourceUnavailableError once retries are exhausted, or immediately
-    for errors that retrying won't fix (e.g. 404).
-    """
-    for attempt in range(1, HTTP_RETRY_ATTEMPTS + 1):
-        try:
-            return await request()
-        except (httpx.HTTPStatusError, httpx.TransportError) as exc:
-            transient = _is_transient_http_error(exc)
-            if not transient or attempt == HTTP_RETRY_ATTEMPTS:
-                raise SourceUnavailableError(
-                    f"{what} failed after {attempt} attempt(s): {exc}", transient=transient
-                ) from exc
-            delay = HTTP_RETRY_BASE_DELAY_SECONDS * 2 ** (attempt - 1) * random.uniform(0.75, 1.25)
-            LOGGER.warning("%s failed (%s); retrying in %.1fs (attempt %d/%d)",
-                           what, exc, delay, attempt, HTTP_RETRY_ATTEMPTS)
-            await asyncio.sleep(delay)
-    raise AssertionError("unreachable")
-
 
 def _load_active_portal_config() -> tuple[dict[str, Any], dict[str, Any]]:
     """Return (portal_config, pipeline_settings) for the active portal from config/config.json."""
@@ -168,7 +120,7 @@ def socrata_sample_csv_url(base_url: str, dataset_id: str, max_rows: int) -> str
 
 def socrata_export_csv_url(base_url: str, dataset_id: str) -> str:
     """Full CSV export of the dataset, stored as the record's download link."""
-    return f"{base_url.rstrip('/')}/api/v3/views/{dataset_id}/export.csv"
+    return export_csv_url(base_url, dataset_id)
 
 
 async def fetch_socrata_metadata(client: httpx.AsyncClient, dataset_id: str, base_url: str) -> dict[str, Any]:
@@ -381,18 +333,16 @@ def _valid_bbox(bbox: Any) -> bool:
 def _safe_bbox_from_profiler_or_sample(
     profiler_output: dict[str, Any],
     inferred_bbox: list[float] | None,
-    fallback_bbox: list[float],
-) -> list[float]:
-    """Return an explicit WGS84 bounding box or fallback cleanly for State Plane numbers."""
+) -> list[float] | None:
+    """A WGS84 bounding box found in the data, or None.
+
+    There is deliberately no default box: a made-up box makes the dataset
+    match spatial searches for places it has no data about.
+    """
     candidate = profiler_output.get("spatial_bbox") or profiler_output.get("bbox") or inferred_bbox
     if _valid_bbox(candidate):
         return [float(v) for v in candidate]
-
-    # fallback to configured bbox if present, else use conservative default
-    if _valid_bbox(fallback_bbox):
-        return [float(v) for v in fallback_bbox]
-
-    return [-180.0, -90.0, 180.0, 90.0]
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -403,7 +353,6 @@ def _merge_profiler_output(
     profiler_output: dict[str, Any],
     sample_stats: SampleStats,
     spatial_bbox: list[float] | None,
-    fallback_bbox: list[float],
 ) -> dict[str, Any]:
     """Flatten atlas-profiler fields directly into profiler_metadata layout."""
     
@@ -436,7 +385,11 @@ def _merge_profiler_output(
     meta.setdefault("nb_categorical_columns", profiler_output.get("nb_categorical_columns", 0))
     
     # Compute safe validated internal spatial coordinates
-    meta["spatial_bbox"] = _safe_bbox_from_profiler_or_sample(profiler_output, spatial_bbox, fallback_bbox)
+    bbox = _safe_bbox_from_profiler_or_sample(profiler_output, spatial_bbox)
+    if bbox:
+        meta["spatial_bbox"] = bbox
+    else:
+        meta.pop("spatial_bbox", None)
 
     return meta
 
@@ -460,7 +413,6 @@ async def build_validation_record(
     max_sample_rows: int | None = None,
     max_sample_bytes: int | None = None,
     http_timeout_seconds: float | None = None,
-    fallback_bbox: list[float] | None = None,
     spatial_label: str | None = None,
 ) -> dict[str, Any]:
     """Run the full workflow for a specific Socrata dataset and return a catalog-shaped JSON record.
@@ -469,7 +421,6 @@ async def build_validation_record(
     """
     portal_cfg, pipeline_settings = _load_active_portal_config()
     base_url = base_url or portal_cfg.get("base_url", "https://data.cityofnewyork.us")
-    fallback_bbox = fallback_bbox or portal_cfg.get("fallback_bbox", [-180.0, -90.0, 180.0, 90.0])
     spatial_label = spatial_label if spatial_label is not None else portal_cfg.get("label", "")
 
     max_rows = int(max_sample_rows if max_sample_rows is not None else pipeline_settings.get("max_sample_rows", DEFAULT_MAX_SAMPLE_ROWS))
@@ -531,7 +482,6 @@ async def build_validation_record(
         profiler_output,
         sample_stats,
         spatial_bbox,
-        fallback_bbox,
     )
 
     # Build a compact CSV sample (header + up to 20 rows) for downstream
@@ -563,19 +513,16 @@ async def build_validation_record(
             "start": temporal_start,
             "end": temporal_end,
         },
-        "spatial_coverage": {
-            "label": spatial_label,
-            "bbox": {
-                "type": "envelope",
-                "coordinates": [
-                    [profiler_metadata["spatial_bbox"][0], profiler_metadata["spatial_bbox"][3]],
-                    [profiler_metadata["spatial_bbox"][2], profiler_metadata["spatial_bbox"][1]],
-                ]
-            },
-        },
         "profiler_metadata": profiler_metadata,
         "errors": errors,
     }
+
+    spatial = build_spatial_coverage(
+        coverage_boxes(profiler_metadata, profiler_metadata.get("spatial_bbox")),
+        spatial_label,
+    )
+    if spatial:
+        record["spatial_coverage"] = spatial
 
     return record
 

@@ -19,7 +19,14 @@ from arq.connections import RedisSettings
 from crawlers.socrata.transformer import SourceUnavailableError, build_validation_record
 from storage.minio_client import get_storage_client, upload_heavy_profile
 from storage.opensearch_client import AUCTUS_INDEX_NAME, get_client
-from run_pipeline_ingest import apply_socrata_timestamp, isolate_search_payload, load_runtime_config, sync_portal_metadata
+from dataset_size import apply_size_fields
+from providers import add_dataset_links, get_provider
+from run_pipeline_ingest import (
+    apply_socrata_timestamp,
+    isolate_search_payload,
+    load_runtime_config,
+    sync_portal_metadata,
+)
 
 try:
     from sentence_transformers import SentenceTransformer
@@ -309,12 +316,23 @@ async def process_dataset_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]
     if not dataset_id:
         raise ValueError("dataset_meta missing required dataset_id")
 
-    active_domain, portal_cfg, pipeline_settings = load_runtime_config()
-    base_url = dataset_meta.get("base_url") or portal_cfg.get("base_url", f"https://{active_domain}")
-    fallback_bbox = dataset_meta.get("fallback_bbox") or portal_cfg.get("fallback_bbox", [-74.259, 40.477, -73.7, 40.917])
+    # The ingest puts everything below in dataset_meta. The fallbacks are for
+    # jobs enqueued by hand with only a dataset ID (and a domain or base_url).
+    runtime_cfg = load_runtime_config()
+    pipeline_settings = runtime_cfg.get("pipeline_settings") or {}
+    provider_type = str(dataset_meta.get("provider") or "socrata").strip().lower()
+    provider_cfg = (runtime_cfg.get("providers") or {}).get(provider_type) or {}
+    base_url = dataset_meta.get("base_url")
+    domain_url = str(
+        dataset_meta.get("domain")
+        or (base_url or "").replace("https://", "").replace("http://", "").strip("/")
+    )
+    if not domain_url:
+        raise ValueError(f"dataset_meta for {dataset_id} needs a domain or base_url")
+    base_url = base_url or provider_cfg.get("base_url") or f"https://{domain_url}"
     spatial_label = dataset_meta.get("spatial_label")
     if spatial_label is None:
-        spatial_label = portal_cfg.get("label", "")
+        spatial_label = provider_cfg.get("label", domain_url)
     max_sample_rows = int(dataset_meta.get("max_sample_rows") or pipeline_settings.get("max_sample_rows", 500))
     max_sample_bytes = int(dataset_meta.get("max_sample_bytes") or pipeline_settings.get("max_sample_bytes", 2_100_000))
     http_timeout_seconds = float(dataset_meta.get("http_timeout_seconds") or pipeline_settings.get("http_timeout_seconds", 30.0))
@@ -340,7 +358,6 @@ async def process_dataset_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]
                 max_sample_rows=max_sample_rows,
                 max_sample_bytes=max_sample_bytes,
                 http_timeout_seconds=http_timeout_seconds,
-                fallback_bbox=fallback_bbox,
                 spatial_label=spatial_label,
             )
         except SourceUnavailableError as exc:
@@ -360,6 +377,23 @@ async def process_dataset_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]
         routing_key = full_metadata_record.get("id") or dataset_id
         apply_socrata_timestamp(full_metadata_record, socrata_updated_at)
 
+        # Where the dataset comes from, stored in the full profile (MinIO) and,
+        # through isolate_search_payload, in the search document.
+        full_metadata_record["domain"] = domain_url
+        full_metadata_record["provider"] = provider_type
+        add_dataset_links(full_metadata_record)
+
+        # Rows, columns and estimated size. Best-effort: if the portal can't
+        # give the row count, the size is left out rather than the dataset.
+        row_count = None
+        provider = get_provider(provider_type)
+        if provider is not None:
+            try:
+                row_count = await provider.row_count(domain_url, routing_key, http_timeout_seconds)
+            except Exception as exc:
+                LOGGER.warning("Row count unavailable for dataset %s: %s", routing_key, exc)
+        apply_size_fields(full_metadata_record, row_count)
+
         # AutoDDG: generate the LLM description BEFORE persisting/indexing so it
         # is stored in MinIO and propagates into the trimmed search document.
         # Run in a thread: this makes several sequential blocking LLM calls, which
@@ -371,17 +405,9 @@ async def process_dataset_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]
         LOGGER.info("Uploading full profile to MinIO for dataset %s", routing_key)
         upload_heavy_profile(storage_client, routing_key, full_metadata_record)
 
-        # 1. Resolve provider and domain details from dataset_meta
-        provider_type = str(dataset_meta.get("provider") or "socrata")
-        domain_url = str(dataset_meta.get("domain") or base_url.replace("https://", "").replace("http://", ""))
-
         search_payload = isolate_search_payload(full_metadata_record)
         search_payload = attach_embedding(search_payload, model=embedding_model)
         apply_socrata_timestamp(search_payload, socrata_updated_at)
-
-        # 2. Assign fields manually so they match the updated auctus_catalog_master mapping! 👈
-        search_payload["domain"] = domain_url
-        search_payload["provider"] = provider_type
 
         LOGGER.info("Indexing trimmed search document into OpenSearch for dataset %s", routing_key)
         os_client.index(
@@ -391,8 +417,6 @@ async def process_dataset_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]
             refresh=True,
         )
 
-        # provider_type = str(dataset_meta.get("provider") or "socrata")
-        # domain_url = str(dataset_meta.get("domain") or base_url.replace("https://", "").replace("http://", ""))
         try:
             await sync_portal_metadata(domain_url=domain_url, provider_type=provider_type)
         except Exception as exc:

@@ -74,7 +74,11 @@ Each `<dataset_id>_profile.json` must:
 
 Everything else is the usual profile: `description`, `autoddg_description`,
 `autoddg_search_description`, `profiler_metadata`, `spatial_coverage`,
-`temporal_coverage`, `types`, `download_url`, and so on. An export of `master`
+`temporal_coverage`, `types`, `download_url`, `landing_page_url`, and so on. If
+the two links are missing, publish fills them in the search index from the
+[provider](providers.md#dataset-links). Publish also rebuilds `spatial_coverage`
+in the search index from `profiler_metadata.spatial_coverage`, so the spatial
+filter only uses locations found in the data. An export of `master`
 already has all of these, so editing an export is the easiest way to get the format
 right. For what's inside `profiler_metadata`, see the
 [Profiler metadata field reference](profiler-metadata.md).

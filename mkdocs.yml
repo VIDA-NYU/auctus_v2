@@ -33,12 +33,14 @@ nav:
   - Architecture: architecture.md
   - Installation & Setup: installation.md
   - Configuration: configuration.md
+  - Providers: providers.md
   - Deployment (HSRN): deployment.md
   - Catalog Versions: catalog-versions.md
   - Reference:
       - Search API: api/search.md
       - Portals API: api/portals.md
       - Datasets API: api/datasets.md
+      - Places API: api/places.md
       - Profiler Metadata Fields: profiler-metadata.md
 
 extra_css:

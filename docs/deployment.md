@@ -89,6 +89,20 @@ don't need to re-ingest after a deploy.
    always records what is running. To roll back, revert that commit and
    `make deploy` again.
 
+### Releases that change what is stored
+
+When a release adds or changes fields in the stored records (for example
+dataset size or spatial coverage), existing data doesn't get them on its own.
+Regenerate the catalog after deploying:
+
+```bash
+make reset-index      # empties the search index (asks for confirmation)
+make ingest LIMIT=…   # re-ingests; profiles in MinIO are overwritten
+```
+
+Re-ingesting regenerates the AutoDDG descriptions too, so it makes LLM calls
+for every dataset.
+
 Settings (index names, description source, CORS, …) live in
 `k8s/config.yaml` in the config repo. Secrets (Portkey key, MinIO credentials)
 live in the `auctus-v2-secrets` Kubernetes Secret. They are created from a

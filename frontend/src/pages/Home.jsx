@@ -1,11 +1,9 @@
-import { useEffect, useState, useRef } from 'react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { MapContainer, TileLayer, Rectangle, useMapEvents, useMap } from 'react-leaflet'
-import 'leaflet/dist/leaflet.css'
 import SearchBar from '../components/ui/SearchBar'
 import FilterDropdown from '../components/ui/FilterDropdown'
-
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+import BBoxPickerMap from '../components/BBoxPickerMap'
+import { usePortals } from '../hooks/usePortals'
 
 const FILTER_CATEGORIES = [
   { id: 'source', label: 'Source' },
@@ -13,8 +11,6 @@ const FILTER_CATEGORIES = [
   { id: 'date', label: 'Temporal' },
   { id: 'location', label: 'Spatial' },
 ]
-
-const DEFAULT_PORTAL_OPTIONS = ['data.cityofnewyork.us', 'data.cityofchicago.org']
 
 const TYPE_OPTIONS = ['spatial', 'numerical', 'temporal', 'categorical']
 
@@ -29,63 +25,8 @@ function Home() {
     temporal_end: '',
     bbox: null,
   })
-  const [portalOptions, setPortalOptions] = useState([])
+  const portalOptions = usePortals()
   const [openDropdown, setOpenDropdown] = useState(null)
-
-  useEffect(() => {
-    let cancelled = false
-
-    const loadPortals = async () => {
-      try {
-        const response = await fetch(`${API_BASE_URL}/api/v1/portals`)
-        if (!response.ok) {
-          throw new Error(`Portal request failed with status ${response.status}`)
-        }
-
-        const payload = await response.json()
-        const domains = Array.isArray(payload?.portals)
-          ? payload.portals.map((portal) => portal?.domain).filter((domain) => typeof domain === 'string' && domain.trim())
-          : []
-
-        if (!cancelled) {
-          setPortalOptions(domains.length > 0 ? domains : DEFAULT_PORTAL_OPTIONS)
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setPortalOptions(DEFAULT_PORTAL_OPTIONS)
-        }
-      }
-    }
-
-    loadPortals()
-
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
-  // MapClickTarget: Properly tracks two clicks for bounding box drawing using useMapEvents
-  function MapClickTarget({ onBBoxChange }) {
-    const clicksRef = useRef([])
-    const mapInstance = useMap()
-
-    useMapEvents({
-      click(e) {
-        clicksRef.current.push([e.latlng.lng, e.latlng.lat])
-        if (clicksRef.current.length === 2) {
-          const [a, b] = clicksRef.current
-          const minLon = Math.min(a[0], b[0])
-          const minLat = Math.min(a[1], b[1])
-          const maxLon = Math.max(a[0], b[0])
-          const maxLat = Math.max(a[1], b[1])
-          onBBoxChange([minLon, minLat, maxLon, maxLat])
-          clicksRef.current = [] // Reset for redraw
-        }
-      },
-    })
-
-    return null
-  }
 
   const handleSearch = () => {
     // Check if at least ONE filter is set
@@ -177,7 +118,6 @@ function Home() {
                 activeCount={getActiveCount(id)}
                 isOpen={openDropdown === id}
                 onToggle={() => setOpenDropdown(openDropdown === id ? null : id)}
-                options={id === 'source' ? portalOptions : undefined}
               >
                 {/* Source Filter */}
                 {id === 'source' && (
@@ -251,29 +191,12 @@ function Home() {
 
                 {/* Spatial Filter */}
                 {id === 'location' && (
-                  <div className="flex flex-col gap-2 min-w-max">
-                    <div className="w-80 h-56 rounded-md overflow-hidden border border-gray-200">
-                      <MapContainer
-                        center={[40.7128, -74.006]}
-                        zoom={10}
-                        className="h-full w-full"
-                        whenReady={(mapInstance) => {
-                          setTimeout(() => mapInstance.target.invalidateSize(), 100)
-                        }}
-                      >
-                        <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-                        <MapClickTarget onBBoxChange={(bb) => updateStaged('bbox', bb)} />
-                        {stagedFilters.bbox ? (
-                          <Rectangle
-                            bounds={[
-                              [stagedFilters.bbox[1], stagedFilters.bbox[0]],
-                              [stagedFilters.bbox[3], stagedFilters.bbox[2]],
-                            ]}
-                          />
-                        ) : null}
-                      </MapContainer>
-                    </div>
-                    <p className="text-xs text-gray-500">Click two points to draw a bounding box</p>
+                  <div className="w-80">
+                    <BBoxPickerMap
+                      bbox={stagedFilters.bbox}
+                      onChange={(bb) => updateStaged('bbox', bb)}
+                      mapClassName="h-56 w-full overflow-hidden rounded-md border border-gray-200"
+                    />
                   </div>
                 )}
               </FilterDropdown>

@@ -63,6 +63,16 @@ def description_fields_for(
         fields.append(f"title^{title_boost:g}")
     fields.append(DESCRIPTION_SOURCE_FIELDS[key])
     return fields
+
+
+# Size of the full dataset (see dataset_size.py).
+SIZE_FIELD_MAPPINGS = {
+    "row_count": {"type": "long"},
+    "column_count": {"type": "integer"},
+    "size_bytes": {"type": "long"},
+    "size_estimated": {"type": "boolean"},
+}
+
 # The single source of truth for the auctus_catalog_master index mapping.
 # Every index-creation path (init_db here, storage/initialize_os.py) MUST use
 # this dict rather than keeping its own copy: the codebase used to carry two
@@ -108,6 +118,9 @@ DATASETS_MAPPING = {
             **GENERATED_DESCRIPTION_FIELD_MAPPINGS,
             "source": {"type": "keyword"},
             "download_url": {"type": "keyword", "index": False},
+            # The dataset's page on its portal (see providers/).
+            "landing_page_url": {"type": "keyword", "index": False},
+            **SIZE_FIELD_MAPPINGS,
             "socrata_updated_at": {
                 "type": "date",
                 "format": "strict_date_optional_time||yyyy-MM-dd",
@@ -136,7 +149,11 @@ DATASETS_MAPPING = {
                 "type": "object",
                 "properties": {
                     "label": {"type": "text"},
+                    # One box around all the data (see spatial_coverage.py).
                     "bbox": {"type": "geo_shape", "strategy": "recursive"},
+                    # Boxes around each cluster of points; the spatial filter
+                    # matches these.
+                    "areas": {"type": "geo_shape"},
                 },
             },
             "profiler_metadata": {
@@ -303,7 +320,17 @@ def init_db():
             try:
                 client.indices.put_mapping(
                     index=AUCTUS_INDEX_NAME,
-                    body={"properties": {"domain": {"type": "keyword"}, "provider": {"type": "keyword"}}},
+                    body={
+                        "properties": {
+                            "domain": {"type": "keyword"},
+                            "provider": {"type": "keyword"},
+                            "landing_page_url": {"type": "keyword", "index": False},
+                            **SIZE_FIELD_MAPPINGS,
+                            "spatial_coverage": {
+                                "properties": {"areas": {"type": "geo_shape"}},
+                            },
+                        }
+                    },
                 )
             except Exception as exc:
                 logger.debug("Could not update dataset index mapping with portal fields: %s", exc)
