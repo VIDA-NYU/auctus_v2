@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 
 /**
@@ -12,6 +13,22 @@ export function ResultSnippet({ dataset }) {
     domain,
   } = dataset
 
+  const [expanded, setExpanded] = useState(false)
+  const [overflows, setOverflows] = useState(false)
+  const descriptionRef = useRef(null)
+
+  // Show the toggle only when the clamped text is actually cut off. Re-check
+  // when the list is resized, since that changes where the lines break.
+  useLayoutEffect(() => {
+    const el = descriptionRef.current
+    if (!el || expanded) return undefined
+    const check = () => setOverflows(el.scrollHeight > el.clientHeight + 1)
+    check()
+    const observer = new ResizeObserver(check)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [description, expanded])
+
   return (
     <article className="border-b border-slate-200 px-6 py-5 transition hover:bg-slate-50">
       <div className="flex items-start justify-between gap-4">
@@ -22,9 +39,27 @@ export function ResultSnippet({ dataset }) {
           {domain && (
             <p className="mt-0.5 text-sm text-slate-500">{domain}</p>
           )}
-          <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+          <p
+            ref={descriptionRef}
+            className={`mt-2 text-sm text-slate-600 leading-relaxed ${expanded ? '' : 'line-clamp-3'}`}
+          >
             {description}
           </p>
+          {(overflows || expanded) && (
+            <button
+              type="button"
+              onClick={(e) => {
+                // The whole snippet selects the dataset; only toggle here.
+                e.stopPropagation()
+                setExpanded((v) => !v)
+              }}
+              onKeyPress={(e) => e.stopPropagation()}
+              aria-expanded={expanded}
+              className="mt-1 text-xs font-medium text-[#64518c] hover:underline focus:outline-none focus:ring-2 focus:ring-[#64518c] rounded"
+            >
+              {expanded ? 'Show less' : 'Show more'}
+            </button>
+          )}
           {types && types.length > 0 && (
             <div className="mt-3 flex flex-wrap gap-2">
               {types.map((type, idx) => (
