@@ -3,6 +3,7 @@ import { useDatasetProfile } from '../hooks/useDatasetProfile.js'
 import { Download, ExternalLink } from 'lucide-react'
 import RichDescription from './RichDescription'
 import SpatialCoverageMap from './SpatialCoverageMap'
+import { datasetShape, datasetSize, datasetSizeTooltip } from '../utils/format'
 
 function parseCsvString(csv) {
   if (!csv || typeof csv !== 'string') return null
@@ -156,6 +157,11 @@ export default function DatasetDetail({ dataset }) {
               {dataset.domain || 'the original portal'}
               <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
             </a>
+          </p>
+        )}
+        {(datasetShape(dataset) || datasetSize(dataset)) && (
+          <p className="mt-1 text-sm text-slate-500" title={datasetSizeTooltip(dataset)}>
+            {[datasetShape(dataset), datasetSize(dataset)].filter(Boolean).join(' · ')}
           </p>
         )}
         <RichDescription

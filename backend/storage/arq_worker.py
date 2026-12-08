@@ -19,7 +19,8 @@ from arq.connections import RedisSettings
 from crawlers.socrata.transformer import SourceUnavailableError, build_validation_record
 from storage.minio_client import get_storage_client, upload_heavy_profile
 from storage.opensearch_client import AUCTUS_INDEX_NAME, get_client
-from providers import add_dataset_links
+from dataset_size import apply_size_fields
+from providers import add_dataset_links, get_provider
 from run_pipeline_ingest import (
     apply_socrata_timestamp,
     isolate_search_payload,
@@ -381,6 +382,17 @@ async def process_dataset_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]
         full_metadata_record["domain"] = domain_url
         full_metadata_record["provider"] = provider_type
         add_dataset_links(full_metadata_record)
+
+        # Rows, columns and estimated size. Best-effort: if the portal can't
+        # give the row count, the size is left out rather than the dataset.
+        row_count = None
+        provider = get_provider(provider_type)
+        if provider is not None:
+            try:
+                row_count = await provider.row_count(domain_url, routing_key, http_timeout_seconds)
+            except Exception as exc:
+                LOGGER.warning("Row count unavailable for dataset %s: %s", routing_key, exc)
+        apply_size_fields(full_metadata_record, row_count)
 
         # AutoDDG: generate the LLM description BEFORE persisting/indexing so it
         # is stored in MinIO and propagates into the trimmed search document.

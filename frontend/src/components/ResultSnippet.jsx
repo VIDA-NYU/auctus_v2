@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 import RichDescription from './RichDescription'
+import { datasetSize, datasetSizeTooltip } from '../utils/format'
 
 /**
  * ResultSnippet displays a single dataset result.
@@ -14,6 +15,7 @@ export function ResultSnippet({ dataset }) {
     domain,
   } = dataset
 
+  const size = datasetSize(dataset)
   const [expanded, setExpanded] = useState(false)
   const [overflows, setOverflows] = useState(false)
   const descriptionRef = useRef(null)
@@ -36,6 +38,11 @@ export function ResultSnippet({ dataset }) {
         <div className="flex-1">
           <h3 className="text-lg font-semibold text-slate-900 hover:text-[#64518c] transition">
             {title}
+            {size && (
+              <span className="ml-1.5 text-sm font-normal text-slate-500" title={datasetSizeTooltip(dataset)}>
+                ({size})
+              </span>
+            )}
           </h3>
           {domain && (
             <p className="mt-0.5 text-sm text-slate-500">{domain}</p>

@@ -31,6 +31,7 @@ nothing, so a new provider can start with links only and grow.
 | `discover(domain, limit)` | Dataset IDs on one portal. The ingest driver calls it for each portal. |
 | `landing_page_url(domain, dataset_id)` | The dataset's page on its portal, for people to open |
 | `download_url(domain, dataset_id)` | A URL that downloads the full dataset |
+| `row_count(domain, dataset_id)` | Number of rows in the full dataset, used to show its [size](#dataset-size) |
 
 For Socrata:
 
@@ -38,6 +39,7 @@ For Socrata:
 |---|---|
 | Landing page | `https://<domain>/d/<id>`, Socrata's permanent short link to the dataset page |
 | Download | `https://<domain>/api/v3/views/<id>/export.csv` |
+| Row count | `https://<domain>/resource/<id>.json?$select=count(*)` |
 
 ---
 
@@ -58,6 +60,19 @@ Records stored before `landing_page_url` existed get it the same way when they
 are returned by the search API. So do profiles published as a
 [catalog version](catalog-versions.md) without it. Nothing needs to be
 re-ingested.
+
+## Dataset size
+
+Each record has `row_count`, `column_count`, `size_bytes` and `size_estimated`,
+shown next to the title in the results and in the dataset details.
+
+Portals rarely give a file size (Socrata doesn't, and its CSV export is
+streamed without a length), and downloading every full dataset to measure it
+would be too expensive. So the size is **estimated**: the profiling sample's
+bytes per row times the portal's row count, shown with a `~`. When the whole
+dataset fits in the sample, the size is exact. In tests the estimate was
+within about 5–35% of the real CSV size, usually on the low side. The logic is
+in `backend/dataset_size.py`.
 
 ---
 

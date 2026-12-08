@@ -91,6 +91,8 @@ An ARQ worker picks up each queued dataset and runs these steps in order. A work
 3.  **Profiling**: Profiles the sample with [atlas-profiler](https://pypi.org/project/atlas-profiler/): column types, statistics, and spatial and temporal coverage. The profiler runs in a background thread so it doesn't stall the worker's other jobs.
 
     **Spatial coverage** comes only from locations found in the data: the profiler's boxes around clusters of points plus the small map cells that contain sampled points (or, if the profiler found none, the box spanned by the sample's latitude/longitude columns). These are the areas the site's coverage map draws, and the search's spatial filter matches against them. A dataset without locations gets no spatial coverage and doesn't match spatial searches. The logic is in `backend/spatial_coverage.py`.
+
+    **Size**: the worker asks the portal for the full dataset's row count and stores it with the column count and an estimated size in bytes (the sample's bytes per row times the row count). See [Providers](providers.md#dataset-size).
 4.  **AutoDDG description generation**: Grounded in the profile plus an LLM-inferred semantic profile and topic, the worker calls the NYU Portkey gateway (also in a background thread, since it makes several sequential blocking LLM calls) to write the User-Focused and Search-Focused descriptions. This runs *before* storage, so the text is saved in both the MinIO profile and the search document. It is best-effort: any failure is logged and skipped without stopping the dataset.
 5.  **Embedding**: Encodes the title and the original portal description with the `all-MiniLM-L6-v2` model into a 384-dimension vector for semantic search.
 

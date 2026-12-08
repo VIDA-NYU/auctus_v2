@@ -35,3 +35,11 @@ class Provider:
     def download_url(self, domain: str, dataset_id: str) -> str | None:
         """URL that downloads the full dataset (e.g. as CSV)."""
         return None
+
+    async def row_count(self, domain: str, dataset_id: str, timeout_seconds: float = 30.0) -> int | None:
+        """Number of rows in the full dataset, from the portal, or None if unknown.
+
+        Used to show the dataset's size. May raise on network errors; callers
+        treat that as unknown.
+        """
+        return None
