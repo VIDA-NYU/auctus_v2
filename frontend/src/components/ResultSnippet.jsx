@@ -9,6 +9,7 @@ export function ResultSnippet({ dataset }) {
     title = 'Untitled Dataset',
     description = 'No description available',
     types = [],
+    domain,
   } = dataset
 
   return (
@@ -18,6 +19,9 @@ export function ResultSnippet({ dataset }) {
           <h3 className="text-lg font-semibold text-slate-900 hover:text-[#64518c] transition">
             {title}
           </h3>
+          {domain && (
+            <p className="mt-0.5 text-sm text-slate-500">{domain}</p>
+          )}
           <p className="mt-2 text-sm text-slate-600 leading-relaxed">
             {description}
           </p>
