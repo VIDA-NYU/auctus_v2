@@ -138,7 +138,11 @@ DATASETS_MAPPING = {
                 "type": "object",
                 "properties": {
                     "label": {"type": "text"},
+                    # One box around all the data (see spatial_coverage.py).
                     "bbox": {"type": "geo_shape", "strategy": "recursive"},
+                    # Boxes around each cluster of points; the spatial filter
+                    # matches these.
+                    "areas": {"type": "geo_shape"},
                 },
             },
             "profiler_metadata": {
@@ -310,6 +314,9 @@ def init_db():
                             "domain": {"type": "keyword"},
                             "provider": {"type": "keyword"},
                             "landing_page_url": {"type": "keyword", "index": False},
+                            "spatial_coverage": {
+                                "properties": {"areas": {"type": "geo_shape"}},
+                            },
                         }
                     },
                 )

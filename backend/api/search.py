@@ -106,7 +106,9 @@ async def search(req: SearchQueryRequest):
             - `source`: optional list or single source/domain
             - `types`: optional list or single type
             - `temporal_start` / `temporal_end`: ISO date strings to filter temporal coverage
-            - `bbox`: bounding box [min_lon, min_lat, max_lon, max_lat]
+            - `bbox`: bounding box [min_lon, min_lat, max_lon, max_lat]. Matches
+              datasets with sampled points in that area
+              (`spatial_coverage.areas`); datasets without locations never match.
             - `limit`: number of results to return
             - `offset`: pagination offset
 
@@ -161,10 +163,13 @@ async def search(req: SearchQueryRequest):
             raise HTTPException(status_code=400, detail="Invalid bbox format; expected [min_lon, min_lat, max_lon, max_lat]")
 
         envelope = [[min_lon, max_lat], [max_lon, min_lat]]
+        # Match the areas where the dataset has data (clusters of points), not
+        # one box around all of it: a dataset with points in Manhattan and in
+        # Buffalo shouldn't match a search over Albany.
         filter_clauses.append(
             {
                 "geo_shape": {
-                    "spatial_coverage.bbox": {
+                    "spatial_coverage.areas": {
                         "shape": {"type": "envelope", "coordinates": envelope},
                         "relation": "intersects",
                     }

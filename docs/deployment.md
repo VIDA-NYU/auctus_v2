@@ -89,6 +89,14 @@ don't need to re-ingest after a deploy.
    always records what is running. To roll back, revert that commit and
    `make deploy` again.
 
+### One-off steps after some releases
+
+Some changes need existing data to be updated once, after deploying:
+
+| Release | Run once | What it does |
+|---|---|---|
+| Spatial coverage from real data | `kubectl -n auctus-v2 exec deploy/worker -c worker -- python3 fix_spatial_coverage.py --apply` | Removes the default New York City box that older ingests gave datasets without locations, and rebuilds every dataset's coverage from its stored profile. Run without `--apply` first to see the changes. Add `--version <name>` for a catalog version other than `master`. |
+
 Settings (index names, description source, CORS, …) live in
 `k8s/config.yaml` in the config repo. Secrets (Portkey key, MinIO credentials)
 live in the `auctus-v2-secrets` Kubernetes Secret. They are created from a

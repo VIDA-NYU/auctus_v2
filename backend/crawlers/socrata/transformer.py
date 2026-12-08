@@ -28,6 +28,7 @@ from dateutil.parser import parse as parse_datetime
 import httpx
 
 from providers.socrata import export_csv_url
+from spatial_coverage import build_spatial_coverage, coverage_boxes
 
 LOGGER = logging.getLogger("crawlers.socrata.transformer")
 
@@ -383,18 +384,16 @@ def _valid_bbox(bbox: Any) -> bool:
 def _safe_bbox_from_profiler_or_sample(
     profiler_output: dict[str, Any],
     inferred_bbox: list[float] | None,
-    fallback_bbox: list[float],
-) -> list[float]:
-    """Return an explicit WGS84 bounding box or fallback cleanly for State Plane numbers."""
+) -> list[float] | None:
+    """A WGS84 bounding box found in the data, or None.
+
+    There is deliberately no default box: a made-up box makes the dataset
+    match spatial searches for places it has no data about.
+    """
     candidate = profiler_output.get("spatial_bbox") or profiler_output.get("bbox") or inferred_bbox
     if _valid_bbox(candidate):
         return [float(v) for v in candidate]
-
-    # fallback to configured bbox if present, else use conservative default
-    if _valid_bbox(fallback_bbox):
-        return [float(v) for v in fallback_bbox]
-
-    return [-180.0, -90.0, 180.0, 90.0]
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -405,7 +404,6 @@ def _merge_profiler_output(
     profiler_output: dict[str, Any],
     sample_stats: SampleStats,
     spatial_bbox: list[float] | None,
-    fallback_bbox: list[float],
 ) -> dict[str, Any]:
     """Flatten atlas-profiler fields directly into profiler_metadata layout."""
     
@@ -438,7 +436,11 @@ def _merge_profiler_output(
     meta.setdefault("nb_categorical_columns", profiler_output.get("nb_categorical_columns", 0))
     
     # Compute safe validated internal spatial coordinates
-    meta["spatial_bbox"] = _safe_bbox_from_profiler_or_sample(profiler_output, spatial_bbox, fallback_bbox)
+    bbox = _safe_bbox_from_profiler_or_sample(profiler_output, spatial_bbox)
+    if bbox:
+        meta["spatial_bbox"] = bbox
+    else:
+        meta.pop("spatial_bbox", None)
 
     return meta
 
@@ -462,7 +464,6 @@ async def build_validation_record(
     max_sample_rows: int | None = None,
     max_sample_bytes: int | None = None,
     http_timeout_seconds: float | None = None,
-    fallback_bbox: list[float] | None = None,
     spatial_label: str | None = None,
 ) -> dict[str, Any]:
     """Run the full workflow for a specific Socrata dataset and return a catalog-shaped JSON record.
@@ -471,7 +472,6 @@ async def build_validation_record(
     """
     portal_cfg, pipeline_settings = _load_active_portal_config()
     base_url = base_url or portal_cfg.get("base_url", "https://data.cityofnewyork.us")
-    fallback_bbox = fallback_bbox or portal_cfg.get("fallback_bbox", [-180.0, -90.0, 180.0, 90.0])
     spatial_label = spatial_label if spatial_label is not None else portal_cfg.get("label", "")
 
     max_rows = int(max_sample_rows if max_sample_rows is not None else pipeline_settings.get("max_sample_rows", DEFAULT_MAX_SAMPLE_ROWS))
@@ -533,7 +533,6 @@ async def build_validation_record(
         profiler_output,
         sample_stats,
         spatial_bbox,
-        fallback_bbox,
     )
 
     # Build a compact CSV sample (header + up to 20 rows) for downstream
@@ -565,19 +564,16 @@ async def build_validation_record(
             "start": temporal_start,
             "end": temporal_end,
         },
-        "spatial_coverage": {
-            "label": spatial_label,
-            "bbox": {
-                "type": "envelope",
-                "coordinates": [
-                    [profiler_metadata["spatial_bbox"][0], profiler_metadata["spatial_bbox"][3]],
-                    [profiler_metadata["spatial_bbox"][2], profiler_metadata["spatial_bbox"][1]],
-                ]
-            },
-        },
         "profiler_metadata": profiler_metadata,
         "errors": errors,
     }
+
+    spatial = build_spatial_coverage(
+        coverage_boxes(profiler_metadata, profiler_metadata.get("spatial_bbox")),
+        spatial_label,
+    )
+    if spatial:
+        record["spatial_coverage"] = spatial
 
     return record
 

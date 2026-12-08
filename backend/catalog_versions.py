@@ -310,6 +310,7 @@ def publish_from(version: str, folder: Path, replace: bool) -> None:
     # the embedding model, which list/delete/export don't need.
     from opensearchpy import helpers
     from providers import add_dataset_links
+    from spatial_coverage import with_recomputed_coverage
     from run_pipeline_ingest import isolate_search_payload
     from storage.arq_worker import attach_embedding, get_embedding_model
     from storage.opensearch_client import DATASETS_MAPPING
@@ -329,10 +330,12 @@ def publish_from(version: str, folder: Path, replace: bool) -> None:
                 bucket_name, path.name, io.BytesIO(data), len(data),
                 content_type="application/json",
             )
-            # Profiles are uploaded unchanged; links missing from them (older
-            # profiles, or tools that don't write them) go into the search doc.
+            # Profiles are uploaded unchanged. The search doc gets links missing
+            # from them, and spatial coverage rebuilt from the profiler output
+            # (older profiles carry a placeholder box).
             document = attach_embedding(
-                add_dataset_links(isolate_search_payload(profile)), model=model,
+                add_dataset_links(isolate_search_payload(with_recomputed_coverage(profile))),
+                model=model,
             )
             yield {"_index": index_name, "_id": profile["id"], "_source": document}
 

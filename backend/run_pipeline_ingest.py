@@ -21,7 +21,6 @@ from providers import get_provider
 from storage.opensearch_client import AUCTUS_INDEX_NAME, AUCTUS_PORTALS_INDEX_NAME, get_client, init_db
 
 LOGGER = logging.getLogger(__name__)
-DEFAULT_FALLBACK_BBOX = [-74.259, 40.477, -73.7, 40.917]
 
 
 def load_runtime_config() -> dict[str, Any]:
@@ -240,7 +239,6 @@ def build_dataset_meta(
 	provider: str,
 	domain: str,
 	base_url: str,
-	fallback_bbox: list[float],
 	spatial_label: str,
 	max_sample_rows: int,
 	max_sample_bytes: int,
@@ -253,7 +251,6 @@ def build_dataset_meta(
 		"provider": provider,
 		"domain": domain,
 		"base_url": base_url,
-		"fallback_bbox": fallback_bbox,
 		"spatial_label": spatial_label,
 		"max_sample_rows": max_sample_rows,
 		"max_sample_bytes": max_sample_bytes,
@@ -448,9 +445,6 @@ async def main(argv: list[str] | None = None) -> None:
 					continue
 
 				base_url = str(provider_cfg.get("base_url", f"https://{domain_url}"))
-				fallback_bbox = provider_cfg.get("fallback_bbox", DEFAULT_FALLBACK_BBOX)
-				if not isinstance(fallback_bbox, list) or len(fallback_bbox) != 4:
-					fallback_bbox = DEFAULT_FALLBACK_BBOX
 				spatial_label = str(provider_cfg.get("label", domain_url))
 
 				LOGGER.info(
@@ -516,7 +510,6 @@ async def main(argv: list[str] | None = None) -> None:
 						provider=provider_key,
 						domain=domain_url,
 						base_url=base_url,
-						fallback_bbox=fallback_bbox,
 						spatial_label=spatial_label,
 						max_sample_rows=max_sample_rows,
 						max_sample_bytes=max_sample_bytes,

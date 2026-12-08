@@ -21,7 +21,6 @@ from storage.minio_client import get_storage_client, upload_heavy_profile
 from storage.opensearch_client import AUCTUS_INDEX_NAME, get_client
 from providers import add_dataset_links
 from run_pipeline_ingest import (
-    DEFAULT_FALLBACK_BBOX,
     apply_socrata_timestamp,
     isolate_search_payload,
     load_runtime_config,
@@ -330,7 +329,6 @@ async def process_dataset_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]
     if not domain_url:
         raise ValueError(f"dataset_meta for {dataset_id} needs a domain or base_url")
     base_url = base_url or provider_cfg.get("base_url") or f"https://{domain_url}"
-    fallback_bbox = dataset_meta.get("fallback_bbox") or provider_cfg.get("fallback_bbox") or DEFAULT_FALLBACK_BBOX
     spatial_label = dataset_meta.get("spatial_label")
     if spatial_label is None:
         spatial_label = provider_cfg.get("label", domain_url)
@@ -359,7 +357,6 @@ async def process_dataset_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]
                 max_sample_rows=max_sample_rows,
                 max_sample_bytes=max_sample_bytes,
                 http_timeout_seconds=http_timeout_seconds,
-                fallback_bbox=fallback_bbox,
                 spatial_label=spatial_label,
             )
         except SourceUnavailableError as exc:
