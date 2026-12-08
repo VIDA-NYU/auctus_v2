@@ -2,6 +2,7 @@ import React, { useMemo } from 'react'
 import { useDatasetProfile } from '../hooks/useDatasetProfile.js'
 import { Download, ExternalLink } from 'lucide-react'
 import RichDescription from './RichDescription'
+import SpatialCoverageMap from './SpatialCoverageMap'
 
 function parseCsvString(csv) {
   if (!csv || typeof csv !== 'string') return null
@@ -176,12 +177,12 @@ export default function DatasetDetail({ dataset }) {
 
       <div className="pt-4">
         <h3 className="text-sm font-medium text-slate-800">Spatial</h3>
-        {dataset.bbox || dataset.spatial || dataset.geometry ? (
-          <div className="mt-3 h-40 w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center text-sm text-slate-500">
-            Map preview
-          </div>
+        {isLoadingProfile ? (
+          <p className="mt-2 text-sm text-slate-500">Loading spatial coverage...</p>
+        ) : profile ? (
+          <SpatialCoverageMap key={datasetId} profile={profile} />
         ) : (
-          <p className="mt-2 text-sm text-slate-500">No spatial data available for this dataset.</p>
+          <p className="mt-2 text-sm text-slate-500">No spatial coverage available for this dataset.</p>
         )}
       </div>
 
