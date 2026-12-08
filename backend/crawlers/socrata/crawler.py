@@ -91,39 +91,57 @@ async def discover_socrata_datasets(
     limit: int = 10,
     offset: int = 0,
 ) -> list[str]:
-    """Discover public tabular Socrata datasets and return unique 4x4 identifiers."""
+    """Discover public tabular Socrata datasets and return up to ``limit`` unique 4x4 identifiers.
+
+    ``limit`` counts tabular datasets, not catalog entries: the catalog also lists maps,
+    charts and links, which are filtered out, so pages are fetched until ``limit``
+    tabular datasets are found or the catalog runs out.
+    """
     _configure_logging()
     domain = domain or _load_active_portal_domain()
 
-    catalog_url = (
-        "https://api.us.socrata.com/api/catalog/v1"
-        f"?domains={domain}&search_context={domain}&limit={limit}&offset={offset}"
-    )
-
-    try:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
-            response = await client.get(catalog_url)
-            response.raise_for_status()
-            payload = response.json()
-    except (httpx.TimeoutException, httpx.HTTPError, ValueError) as exc:
-        LOGGER.error("Failed to discover Socrata datasets from %s: %s", domain, exc)
-        return []
-
-    results = payload.get("results") or payload.get("data") or []
     dataset_ids: list[str] = []
     seen: set[str] = set()
+    page_size = max(limit, 100)
+    page_offset = offset
 
-    for asset in results:
-        if not isinstance(asset, dict):
-            continue
-        if not _is_viable_tabular_asset(asset):
-            continue
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        while len(dataset_ids) < limit:
+            catalog_url = (
+                "https://api.us.socrata.com/api/catalog/v1"
+                f"?domains={domain}&search_context={domain}&limit={page_size}&offset={page_offset}"
+            )
+            try:
+                response = await client.get(catalog_url)
+                response.raise_for_status()
+                payload = response.json()
+            except (httpx.TimeoutException, httpx.HTTPError, ValueError) as exc:
+                LOGGER.error("Failed to discover Socrata datasets from %s: %s", domain, exc)
+                break
 
-        dataset_id = _extract_dataset_id(asset)
-        if dataset_id and dataset_id not in seen:
-            seen.add(dataset_id)
-            dataset_ids.append(dataset_id)
+            results = payload.get("results") or payload.get("data") or []
+            if not results:
+                break
+            page_offset += len(results)
 
+            for asset in results:
+                if not isinstance(asset, dict):
+                    continue
+                if not _is_viable_tabular_asset(asset):
+                    continue
+
+                dataset_id = _extract_dataset_id(asset)
+                if dataset_id and dataset_id not in seen:
+                    seen.add(dataset_id)
+                    dataset_ids.append(dataset_id)
+                    if len(dataset_ids) >= limit:
+                        break
+
+            if len(results) < page_size:
+                break  # last page; asking past the end returns 400, not an empty page
+
+    if len(dataset_ids) < limit:
+        LOGGER.warning("Found %d tabular datasets on %s, fewer than the %d asked for", len(dataset_ids), domain, limit)
     return dataset_ids
 
 
