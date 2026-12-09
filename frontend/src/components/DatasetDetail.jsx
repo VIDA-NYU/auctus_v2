@@ -1,7 +1,7 @@
-import React, { useMemo } from 'react'
+import React, { useMemo, useState } from 'react'
 import { useDatasetProfile } from '../hooks/useDatasetProfile.js'
 import { Download, ExternalLink } from 'lucide-react'
-import RichDescription from './RichDescription'
+import DatasetDescription from './DatasetDescription'
 import SpatialCoverageMap from './SpatialCoverageMap'
 import { datasetShape, datasetSize, datasetSizeTooltip } from '../utils/format'
 
@@ -110,6 +110,8 @@ function normalizeRows(sampleData) {
 export default function DatasetDetail({ dataset }) {
   const datasetId = dataset?.id || dataset?.dataset_id || null
   const { profile, isLoadingProfile, profileError } = useDatasetProfile(datasetId)
+  // Portal or AutoDDG description; kept while browsing other datasets.
+  const [descriptionSource, setDescriptionSource] = useState('portal')
 
   const sampleRows = useMemo(() => normalizeRows(findSampleData(profile)), [profile])
   const tableHeaders = useMemo(() => {
@@ -164,9 +166,10 @@ export default function DatasetDetail({ dataset }) {
             {[datasetShape(dataset), datasetSize(dataset)].filter(Boolean).join(' · ')}
           </p>
         )}
-        <RichDescription
-          text={dataset.description || dataset.summary || 'No description available.'}
-          className="mt-2 text-sm text-slate-700 whitespace-pre-wrap"
+        <DatasetDescription
+          dataset={dataset}
+          source={descriptionSource}
+          onSourceChange={setDescriptionSource}
         />
       </div>
 
