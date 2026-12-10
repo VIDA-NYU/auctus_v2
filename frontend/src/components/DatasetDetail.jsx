@@ -3,6 +3,7 @@ import { useDatasetProfile } from '../hooks/useDatasetProfile.js'
 import { Download, ExternalLink } from 'lucide-react'
 import DatasetDescription from './DatasetDescription'
 import SpatialCoverageMap from './SpatialCoverageMap'
+import ColumnList from './ColumnList'
 import { datasetShape, datasetSize, datasetSizeTooltip } from '../utils/format'
 
 function parseCsvString(csv) {
@@ -183,6 +184,8 @@ export default function DatasetDetail({ dataset }) {
               <span className="inline-flex items-center rounded-full bg-slate-50 px-3 py-1 text-xs text-slate-700 border border-slate-200">{dataset.types || dataset.dataType}</span>
             ) : null}
       </div>
+
+      <ColumnList key={datasetId} dataset={dataset} limit={12} showHeading className="pt-4" />
 
       <div className="pt-4">
         <h3 className="text-sm font-medium text-slate-800">Spatial</h3>
