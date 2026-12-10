@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useDatasetProfile } from '../hooks/useDatasetProfile.js'
 import { Download, ExternalLink } from 'lucide-react'
 import DatasetDescription from './DatasetDescription'
 import SpatialCoverageMap from './SpatialCoverageMap'
+import { coverageFromProfile } from '../utils/spatialCoverage'
 import ColumnList from './ColumnList'
-import { datasetShape, datasetSize, datasetSizeTooltip } from '../utils/format'
+import { DATA_TYPE_ICONS } from './kindIcons'
+import { datasetSize, datasetSizeTooltip } from '../utils/format'
 
 function parseCsvString(csv) {
   if (!csv || typeof csv !== 'string') return null
@@ -131,11 +133,25 @@ export default function DatasetDetail({ dataset }) {
     )
   }
 
+  const size = datasetSize(dataset)
+  const rowCount = Number.isFinite(Number(dataset.row_count)) && dataset.row_count !== null ? Number(dataset.row_count) : null
+  const tags = [].concat(dataset.types || dataset.dataType || []).filter(Boolean)
+  const hasSpatialCoverage = Boolean(profile) && coverageFromProfile(profile).length > 0
+  const fmt = (n) => n.toLocaleString('en-US')
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
+      {/* Title (size), Download; View on <portal>; description */}
       <div>
         <div className="flex items-start justify-between gap-4">
-          <h2 className="text-lg font-semibold text-slate-900">{dataset.title || dataset.name || dataset.id}</h2>
+          <h2 className="text-lg font-semibold text-slate-900">
+            {dataset.title || dataset.name || dataset.id}
+            {size && (
+              <span className="ml-1.5 text-sm font-normal text-slate-500" title={datasetSizeTooltip(dataset)}>
+                ({size})
+              </span>
+            )}
+          </h2>
           {dataset.download_url && (
             <a
               href={dataset.download_url}
@@ -160,11 +176,7 @@ export default function DatasetDetail({ dataset }) {
               {dataset.domain || 'the original portal'}
               <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
             </a>
-          </p>
-        )}
-        {(datasetShape(dataset) || datasetSize(dataset)) && (
-          <p className="mt-1 text-sm text-slate-500" title={datasetSizeTooltip(dataset)}>
-            {[datasetShape(dataset), datasetSize(dataset)].filter(Boolean).join(' · ')}
+            {dataset.source && <span className="text-slate-400"> · {dataset.source} portal</span>}
           </p>
         )}
         <DatasetDescription
@@ -174,43 +186,69 @@ export default function DatasetDetail({ dataset }) {
         />
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="inline-flex items-center rounded-full bg-[#fffafa] px-3 py-1 text-xs font-medium text-[#64518c] border border-slate-200">{dataset.source || dataset.publisher || 'Source'}</span>
-        {Array.isArray(dataset.types || dataset.dataType)
-          ? (dataset.types || dataset.dataType).map((t, i) => (
-              <span key={i} className="inline-flex items-center rounded-full bg-slate-50 px-3 py-1 text-xs text-slate-700 border border-slate-200">{t}</span>
-            ))
-          : (dataset.types || dataset.dataType) ? (
-              <span className="inline-flex items-center rounded-full bg-slate-50 px-3 py-1 text-xs text-slate-700 border border-slate-200">{dataset.types || dataset.dataType}</span>
-            ) : null}
-      </div>
+      {tags.length > 0 && (
+        <div>
+          <h3 className="mb-2 text-sm font-medium text-slate-800">Data types</h3>
+          <ul className="flex flex-wrap items-center gap-2" aria-label="Data types">
+            {tags.map((t) => {
+              const Icon = DATA_TYPE_ICONS[t]
+              return (
+                <li
+                  key={t}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-700"
+                >
+                  {Icon && <Icon className="h-3.5 w-3.5 text-[#64518c]" aria-hidden="true" />}
+                  {t.charAt(0).toUpperCase() + t.slice(1)}
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      )}
 
-      <ColumnList key={datasetId} dataset={dataset} limit={12} showHeading className="pt-4" />
+      <ColumnList key={datasetId} dataset={dataset} limit={12} showHeading />
 
-      <div className="pt-4">
-        <h3 className="text-sm font-medium text-slate-800">Spatial</h3>
+      {rowCount !== null && (
+        <h3 className="text-sm font-medium text-slate-800">
+          Rows <span className="font-normal text-slate-500">({fmt(rowCount)})</span>
+        </h3>
+      )}
+
+      {/* Only when the profile found locations; hidden otherwise. */}
+      {(isLoadingProfile || hasSpatialCoverage) && (
+        <div>
+          <h3 className="text-sm font-medium text-slate-800">Spatial</h3>
+          {isLoadingProfile ? (
+            <p className="mt-2 text-sm text-slate-500">Loading spatial coverage...</p>
+          ) : (
+            <SpatialCoverageMap key={datasetId} profile={profile} />
+          )}
+        </div>
+      )}
+
+
+      <div>
+        <h3 className="text-sm font-medium text-slate-800">
+          Sample
+          {!isLoadingProfile && sampleRows.length > 0 && (
+            <span className="font-normal text-slate-500">
+              {' '}({fmt(sampleRows.length)}
+              {rowCount !== null && sampleRows.length < rowCount ? ` of ${fmt(rowCount)}` : ''}{' '}
+              {(rowCount !== null && sampleRows.length < rowCount ? rowCount : sampleRows.length) === 1 ? 'row' : 'rows'})
+            </span>
+          )}
+        </h3>
+
         {isLoadingProfile ? (
-          <p className="mt-2 text-sm text-slate-500">Loading spatial coverage...</p>
-        ) : profile ? (
-          <SpatialCoverageMap key={datasetId} profile={profile} />
-        ) : (
-          <p className="mt-2 text-sm text-slate-500">No spatial coverage available for this dataset.</p>
-        )}
-      </div>
-
-      <div className="pt-4">
-        <h3 className="text-sm font-medium text-slate-800">JIT Profile Preview</h3>
-
-        {isLoadingProfile ? (
-          <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-500">
-            Loading profiling preview...
+          <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-500">
+            Loading sample rows...
           </div>
         ) : profileError ? (
-          <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
             {profileError}
           </div>
         ) : sampleRows.length > 0 && tableHeaders.length > 0 ? (
-          <div className="mt-3 overflow-hidden rounded-lg border border-slate-200 bg-white">
+          <div className="mt-2 overflow-hidden rounded-lg border border-slate-200 bg-white">
             <div className="max-h-96 overflow-auto">
               <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
                 <thead className="sticky top-0 bg-slate-50">
@@ -239,9 +277,7 @@ export default function DatasetDetail({ dataset }) {
             </div>
           </div>
         ) : (
-          <p className="mt-2 text-sm text-slate-500">
-            No sample preview data was found in the stored profile.
-          </p>
+          <p className="mt-2 text-sm text-slate-500">No sample rows were found in the stored profile.</p>
         )}
       </div>
     </div>

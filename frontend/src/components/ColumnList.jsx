@@ -1,28 +1,7 @@
 import { useMemo, useState } from 'react'
-import {
-  Ban,
-  Calendar,
-  CircleHelp,
-  Globe,
-  Hash,
-  KeyRound,
-  Tags,
-  ToggleLeft,
-  Type,
-} from 'lucide-react'
+import { CircleHelp } from 'lucide-react'
 import { COLUMN_KINDS, columnTooltip, datasetColumns } from '../utils/columnTypes'
-
-const KIND_ICONS = {
-  spatial: Globe,
-  temporal: Calendar,
-  identifier: KeyRound,
-  boolean: ToggleLeft,
-  categorical: Tags,
-  numeric: Hash,
-  text: Type,
-  empty: Ban,
-  unknown: CircleHelp,
-}
+import { KIND_ICONS } from './kindIcons'
 
 /**
  * A dataset's columns as chips, each with an icon for its type (# numeric,
