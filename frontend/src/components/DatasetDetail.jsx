@@ -6,7 +6,7 @@ import SpatialCoverageMap from './SpatialCoverageMap'
 import { coverageFromProfile } from '../utils/spatialCoverage'
 import ColumnList from './ColumnList'
 import { DATA_TYPE_ICONS } from './kindIcons'
-import { datasetSize, datasetSizeTooltip } from '../utils/format'
+import { datasetSize, datasetSizeTooltip, datasetUpdated } from '../utils/format'
 
 function parseCsvString(csv) {
   if (!csv || typeof csv !== 'string') return null
@@ -134,6 +134,7 @@ export default function DatasetDetail({ dataset }) {
   }
 
   const size = datasetSize(dataset)
+  const updated = datasetUpdated(dataset)
   const rowCount = Number.isFinite(Number(dataset.row_count)) && dataset.row_count !== null ? Number(dataset.row_count) : null
   const tags = [].concat(dataset.types || dataset.dataType || []).filter(Boolean)
   const hasSpatialCoverage = Boolean(profile) && coverageFromProfile(profile).length > 0
@@ -164,19 +165,29 @@ export default function DatasetDetail({ dataset }) {
             </a>
           )}
         </div>
-        {dataset.landing_page_url && (
+        {(dataset.landing_page_url || updated) && (
           <p className="mt-1 text-sm text-slate-500">
-            View on{' '}
-            <a
-              href={dataset.landing_page_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 font-medium text-[#64518c] underline hover:text-[#4b3d6a]"
-            >
-              {dataset.domain || 'the original portal'}
-              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-            </a>
-            {dataset.source && <span className="text-slate-400"> · {dataset.source} portal</span>}
+            {dataset.landing_page_url && (
+              <>
+                View on{' '}
+                <a
+                  href={dataset.landing_page_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-medium text-[#64518c] underline hover:text-[#4b3d6a]"
+                >
+                  {dataset.domain || 'the original portal'}
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+                {dataset.source && <span className="text-slate-400"> · {dataset.source} portal</span>}
+              </>
+            )}
+            {dataset.landing_page_url && updated && <span className="text-slate-400"> · </span>}
+            {updated && (
+              <span title="When the portal last updated this dataset">
+                Last updated <time dateTime={updated.iso}>{updated.text}</time>
+              </span>
+            )}
           </p>
         )}
         <DatasetDescription
