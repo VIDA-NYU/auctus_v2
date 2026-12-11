@@ -22,7 +22,8 @@ Dataset-level:
 
 | Field | Why kept |
 |---|---|
-| `nb_rows` | Number of rows (dataset size). |
+| `nb_rows` | Number of rows in the whole dataset: the record's `row_count`, from the portal. Not `profiler_metadata.nb_rows`, which is the size of the profiled sample. Left out when the portal doesn't give it. |
+| `note` | Added when the profile comes from a sample of the rows, or when the total is unknown (it then asks for no row count). |
 | `nb_columns` | Number of columns. |
 | `types` | Dataset-level types, e.g. `["categorical", "spatial"]`. |
 | `spatial_coverage.label`, `spatial_coverage.bbox` | Geographic extent as a human label + bounding box, e.g. label "New York City", bbox `[-74.23, 40.52, -73.71, 40.90]`. Read from the **top-level record** (a sibling of `profiler_metadata`); only `label` and `bbox` are kept. |
