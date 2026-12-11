@@ -73,7 +73,7 @@ FROM base AS worker
 # numpy<2 pin that requirements.txt carries for local development (that pin is a
 # no-op in this Linux image). Installing at build time, not at container start,
 # means the worker never needs root or network access to PyPI at runtime.
-RUN pip install --no-cache-dir autoddg==0.1.2
+RUN pip install --no-cache-dir autoddg==0.2.0
 
 # atlas-profiler's geo classifier downloads its model (from nyu.box.com) on first
 # use when the package's bundled profiler/model/ folder is empty. Download it into

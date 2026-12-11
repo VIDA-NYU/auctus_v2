@@ -24,7 +24,7 @@ numpy<2; sys_platform == "darwin" and platform_machine == "x86_64"
 # Data Ingestion & Processing
 httpx>=0.28.1
 python-dateutil>=2.9.0.post0
-atlas-profiler>=0.0.2b1
+atlas-profiler==0.1.0
 arq>=0.26.0
 
 # Storage & Object Management
