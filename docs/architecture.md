@@ -109,7 +109,10 @@ To preserve memory and disk IO performance, data payloads are split across infra
 When an end-user interacts with the React web application interface:
 
 1.  The client UI triggers a fast dynamic fetch against `/api/v1/portals`, polling active domains directly from OpenSearch to build the filter sidebar options on the fly.
-2.  Text or semantic search requests strike `/api/v1/search`. The backend applies vector scoring overlays to match intent precisely against the `auctus_catalog_master` index. The BM25 full-text arm targets a configurable description field via `DEFAULT_DESCRIPTION_SOURCE` (`original` / `ufd` / `sfd`); Compose deployments default to the AutoDDG **Search-Focused Description** (`sfd`), while the in-code fallback remains `original` to protect indices that predate AutoDDG re-ingestion.
+2.  Text searches go to `/api/v1/search`, which runs two searches restricted by the active filters (source, data types, temporal, spatial) and combines them:
+    *   **Keyword (BM25)** over the title and a configurable description field, `DEFAULT_DESCRIPTION_SOURCE` (`original` / `ufd` / `sfd`); Compose deployments default to the AutoDDG **Search-Focused Description** (`sfd`), while the in-code fallback remains `original` to protect indices that predate AutoDDG re-ingestion.
+    *   **Semantic (k-NN)**: the query is embedded with the same `all-MiniLM-L6-v2` model and compared with each dataset's vector (title + original description). The filters apply during the vector search (Lucene HNSW), and matches below a cosine similarity of `SEMANTIC_MIN_SIMILARITY` (0.2) are dropped, so an unrelated query returns nothing rather than the nearest datasets.
+    *   Each part's scores are divided by its best score for the query and averaged with equal weights; the total and the source/type facets count every dataset matched by either part.
 3.  When a user opens a dataset's details, the UI calls `/api/datasets/{dataset_id}/profile`, which streams the full profile from **MinIO** to the browser.
 
 ---

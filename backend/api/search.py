@@ -9,7 +9,6 @@ and aggregations.
 """
 
 from typing import List, Optional
-import json
 import os
 from functools import lru_cache
 from fastapi import APIRouter, HTTPException
@@ -84,11 +83,143 @@ def get_client():
 
 def build_query_vector(keywords: str) -> List[float]:
     model = get_embedding_model()
-    vector = model.encode([keywords], convert_to_numpy=True)[0]
+    # Unit length, like the stored dataset vectors, so dot product = cosine.
+    vector = model.encode([keywords], convert_to_numpy=True, normalize_embeddings=True)[0]
     try:
         return vector.tolist()
     except Exception:
         return [float(x) for x in vector]
+
+
+# ---------------------------------------------------------------------------
+# Hybrid search: keyword (BM25) + semantic (k-NN), combined here
+# ---------------------------------------------------------------------------
+#
+# The two parts run as separate queries and are combined in the backend rather
+# than with OpenSearch's `hybrid` query: in OpenSearch 2.13 that query only
+# offers per-query normalization (min-max), which makes the closest dataset
+# score 1.0 even for a nonsense query, so weak semantic matches could not be
+# cut off.
+
+# Semantic matches below this cosine similarity are dropped. Measured with
+# all-MiniLM-L6-v2 on the catalog: relevant matches score about 0.22-0.6
+# ("pandemic" -> COVID-19 testing 0.23), nonsense at most ~0.12 ("asdf",
+# "xqzv blorf") and unrelated topics ~0.04 ("medieval poetry").
+SEMANTIC_MIN_SIMILARITY = float(os.getenv("SEMANTIC_MIN_SIMILARITY", "0.2"))
+# How much each part counts in the combined score (each part is first scaled to
+# 0-1 by dividing by its best score for the query).
+KEYWORD_WEIGHT = 0.5
+SEMANTIC_WEIGHT = 0.5
+# Candidates fetched from each part (at least offset + limit).
+CANDIDATES = 100
+# Never sent to clients: the embedding (384 floats) and the column plots.
+SOURCE_EXCLUDES = ["dataset_vector", "profiler_metadata.columns.plot"]
+
+# Engines whose k-NN search applies filters while searching (OpenSearch 2.x).
+_ENGINES_WITH_KNN_FILTER = {"lucene", "faiss"}
+_vector_methods: dict[str, tuple[str, str]] = {}
+
+
+def _vector_method(client, index: str) -> tuple[str, str]:
+    """(engine, space_type) of the index's `dataset_vector`, cached per index.
+
+    Indexes created before the switch to Lucene/cosine still use nmslib/l2
+    until they are recreated, so the search adapts to each index.
+    """
+    if index not in _vector_methods:
+        engine, space = "nmslib", "l2"
+        try:
+            mapping = client.indices.get_mapping(index=index)
+            props = next(iter(mapping.values()))["mappings"]["properties"]
+            method = props["dataset_vector"].get("method", {})
+            engine = method.get("engine", engine)
+            space = method.get("space_type", space)
+        except Exception:
+            pass  # assume the old default; don't cache, try again next time
+        else:
+            _vector_methods[index] = (engine, space)
+        return engine, space
+    return _vector_methods[index]
+
+
+def _cosine_from_score(score: float, space_type: str) -> float:
+    """Cosine similarity from an OpenSearch k-NN score, for unit-length vectors."""
+    if space_type == "cosinesimil":
+        return 2.0 * score - 1.0  # score = (1 + cos) / 2
+    if space_type == "innerproduct":
+        return score - 1.0 if score >= 1.0 else 1.0 - 1.0 / score
+    # l2: score = 1 / (1 + d^2), and d^2 = 2 - 2 cos for unit vectors
+    return 1.0 - (1.0 / score - 1.0) / 2.0 if score > 0 else -1.0
+
+
+def _keyword_candidates(client, keywords, fields, filters, size):
+    body = {
+        "size": size,
+        "_source": {"excludes": SOURCE_EXCLUDES},
+        "query": {"bool": {"must": [{"multi_match": {"query": keywords, "fields": fields}}], "filter": filters}},
+    }
+    hits = client.search(index=AUCTUS_INDEX_NAME, body=body)["hits"]["hits"]
+    return {h["_id"]: (float(h["_score"]), h["_source"]) for h in hits}
+
+
+def _semantic_candidates(client, vector, filters, size):
+    """Datasets at least SEMANTIC_MIN_SIMILARITY similar to the query, as {id: (cosine, source)}."""
+    engine, space = _vector_method(client, AUCTUS_INDEX_NAME)
+    if engine in _ENGINES_WITH_KNN_FILTER:
+        # Filtered while searching: the k nearest datasets that pass the filters.
+        knn = {"vector": vector, "k": size}
+        if filters:
+            knn["filter"] = {"bool": {"filter": filters}}
+        query = {"knn": {"dataset_vector": knn}}
+    else:
+        # nmslib can't filter while searching: ask for more neighbours so that
+        # enough are left after the filters.
+        k = size * 5 if filters else size
+        query = {"bool": {"must": [{"knn": {"dataset_vector": {"vector": vector, "k": k}}}], "filter": filters}}
+    body = {"size": size, "_source": {"excludes": SOURCE_EXCLUDES}, "query": query}
+    hits = client.search(index=AUCTUS_INDEX_NAME, body=body)["hits"]["hits"]
+    found = {}
+    for h in hits:
+        cosine = _cosine_from_score(float(h["_score"]), space)
+        if cosine >= SEMANTIC_MIN_SIMILARITY:
+            found[h["_id"]] = (cosine, h["_source"])
+    return found
+
+
+def _combine(keyword, semantic):
+    """Rank the union of both parts by the weighted sum of their scaled scores.
+
+    Returns [(id, source)], best first.
+    """
+    best_kw = max((s for s, _ in keyword.values()), default=0.0) or 1.0
+    best_sem = max((s for s, _ in semantic.values()), default=0.0) or 1.0
+    scored = []
+    for doc_id in keyword.keys() | semantic.keys():
+        kw = keyword[doc_id][0] / best_kw if doc_id in keyword else 0.0
+        sem = semantic[doc_id][0] / best_sem if doc_id in semantic else 0.0
+        source = (keyword.get(doc_id) or semantic[doc_id])[1]
+        scored.append((KEYWORD_WEIGHT * kw + SEMANTIC_WEIGHT * sem, kw, doc_id, source))
+    scored.sort(key=lambda t: (-t[0], -t[1], t[2]))
+    return [(doc_id, source) for _, _, doc_id, source in scored]
+
+
+AGGREGATIONS = {
+    "sources_count": {"terms": {"field": "domain"}},
+    "types_count": {"terms": {"field": "types"}},
+}
+
+
+def _clean_result(src: dict) -> dict:
+    # Plots are excluded from _source; older documents may still carry some.
+    prof = src.get("profiler_metadata")
+    if isinstance(prof, dict) and isinstance(prof.get("columns"), list):
+        for c in prof["columns"]:
+            if isinstance(c, dict):
+                c.pop("plot", None)
+    src.pop("dataset_vector", None)
+    # Records indexed before links were stored get them from their provider.
+    add_dataset_links(src)
+    return src
 
 
 @router.post("/api/v1/search")
@@ -96,9 +227,18 @@ async def search(req: SearchQueryRequest):
     """
     Search datasets using hybrid keyword and semantic vector search.
 
-    Combines BM25 full-text matching against `title` and `description` with
-    k-NN vector search using sentence embeddings. Supports optional filtering
-    by source domain, dataset type, temporal range, and spatial bounding box.
+    With keywords, two searches run, both restricted by the filters:
+
+    - keyword: BM25 over the title and the description chosen by
+      `description_source`;
+    - semantic: the datasets whose embedding (title + original description,
+      all-MiniLM-L6-v2) is closest to the query's, keeping only those with a
+      cosine similarity of at least `SEMANTIC_MIN_SIMILARITY`, so unrelated
+      queries return nothing instead of the nearest datasets.
+
+    Each part's scores are divided by its best score, and datasets are ranked
+    by the weighted sum (`KEYWORD_WEIGHT`, `SEMANTIC_WEIGHT`). Without
+    keywords, all datasets that pass the filters are returned.
 
     Args:
         req (SearchQueryRequest): Query parameters including:
@@ -115,8 +255,9 @@ async def search(req: SearchQueryRequest):
     Returns:
         A dict with:
             - `total`: total number of matching datasets.
-            - `results`: list of dataset source documents (plot fields stripped).
+            - `results`: list of dataset source documents (without embeddings or plots).
             - `aggregations`: facet counts for `sources_count` and `types_count`
+              over all matching datasets.
 
     Raises:
         HTTPException: If required backends or dependencies are missing or an
@@ -128,11 +269,6 @@ async def search(req: SearchQueryRequest):
         raise HTTPException(status_code=500, detail=str(exc))
 
     filter_clauses = []
-    should_clauses = []
-    query_vector = None
-
-    if req.keywords:
-        query_vector = build_query_vector(req.keywords)
 
     if isinstance(req.source, list):
         source_values = [item for item in req.source if item]
@@ -177,74 +313,60 @@ async def search(req: SearchQueryRequest):
             }
         )
 
-    if req.keywords:
+    keywords = (req.keywords or "").strip()
+
+    if not keywords:
+        # Browsing with filters only: no ranking to combine.
+        body = {
+            "query": {"bool": {"filter": filter_clauses}},
+            "_source": {"excludes": SOURCE_EXCLUDES},
+            "aggs": AGGREGATIONS,
+        }
         try:
-            description_fields = description_fields_for(req.description_source)
-        except ValueError as exc:
-            # A typo'd source must not silently fall back to the default arm.
-            raise HTTPException(status_code=400, detail=str(exc))
-        should_clauses.append(
-            {
-                "multi_match": {
-                    "query": req.keywords,
-                    "fields": description_fields,
-                }
-            }
-        )
-        should_clauses.append(
-            {
-                "knn": {
-                    "dataset_vector": {
-                        "vector": query_vector,
-                        "k": 10,
-                    }
-                }
-            }
-        )
-
-    query_bool = {"filter": filter_clauses}
-    if should_clauses:
-        query_bool["should"] = should_clauses
-        query_bool["minimum_should_match"] = 1  # Require at least one text or vector match when keywords are present
-
-    payload = {
-        "query": {"bool": query_bool},
-        "aggs": {
-            "sources_count": {"terms": {"field": "domain"}},
-            "types_count": {"terms": {"field": "types"}},
-        },
-    }
-    # print("RAW OPENSEARCH PAYLOAD:", json.dumps(payload, indent=2))
+            resp = client.search(index=AUCTUS_INDEX_NAME, body=body, size=req.limit, from_=req.offset)
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"Search backend error: {exc}")
+        total = resp.get("hits", {}).get("total")
+        total_count = total.get("value", 0) if isinstance(total, dict) else int(total or 0)
+        results = [_clean_result(h.get("_source", {})) for h in resp.get("hits", {}).get("hits", [])]
+        return {"total": total_count, "results": results, "aggregations": resp.get("aggregations", {})}
 
     try:
-        resp = client.search(index=AUCTUS_INDEX_NAME, body=payload, size=req.limit, from_=req.offset)
+        description_fields = description_fields_for(req.description_source)
+    except ValueError as exc:
+        # A typo'd source must not silently fall back to the default arm.
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    candidates = max(CANDIDATES, req.offset + req.limit)
+    try:
+        keyword = _keyword_candidates(client, keywords, description_fields, filter_clauses, candidates)
+        semantic = _semantic_candidates(client, build_query_vector(keywords), filter_clauses, candidates)
+        ranked = _combine(keyword, semantic)
+
+        # Total and facets over every match, not only the candidates: datasets
+        # that pass the filters and match the keywords or are semantic matches.
+        match_query = {
+            "bool": {
+                "filter": filter_clauses,
+                "should": [
+                    {"multi_match": {"query": keywords, "fields": description_fields}},
+                    {"ids": {"values": list(semantic)}},
+                ],
+                "minimum_should_match": 1,
+            }
+        }
+        counts = client.search(
+            index=AUCTUS_INDEX_NAME,
+            body={"size": 0, "track_total_hits": True, "query": match_query, "aggs": AGGREGATIONS},
+        )
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Search backend error: {exc}")
 
-    hits = resp.get("hits", {}).get("hits", [])
-    total = resp.get("hits", {}).get("total")
-    if isinstance(total, dict):
-        total_count = total.get("value", 0)
-    else:
-        total_count = int(total or 0)
+    total = counts.get("hits", {}).get("total")
+    total_count = total.get("value", 0) if isinstance(total, dict) else int(total or 0)
+    page = ranked[req.offset : req.offset + req.limit]
+    results = [_clean_result(source) for _, source in page]
 
-    results = []
-    for h in hits:
-        src = h.get("_source", {})
-
-        # Remove large plot objects from profiler_metadata.columns
-        prof = src.get("profiler_metadata")
-        if isinstance(prof, dict):
-            cols = prof.get("columns")
-            if isinstance(cols, list):
-                for c in cols:
-                    if isinstance(c, dict) and "plot" in c:
-                        c.pop("plot", None)
-
-        # Records indexed before links were stored get them from their provider.
-        add_dataset_links(src)
-        results.append(src)
-
-    aggregations = resp.get("aggregations", {})
-
-    return {"total": total_count, "results": results, "aggregations": aggregations}
+    return {"total": total_count, "results": results, "aggregations": counts.get("aggregations", {})}

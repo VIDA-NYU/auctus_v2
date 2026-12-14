@@ -45,6 +45,7 @@ These choose which copy of the catalog is read and written. See
 | Variable | Default | Purpose |
 |---|---|---|
 | `DEFAULT_DESCRIPTION_SOURCE` | `original` | Which description the keyword (BM25) search ranks on: `original` (portal description), `ufd` (AutoDDG user-focused) or `sfd` (AutoDDG search-focused). The compose files and HSRN set `sfd`. |
+| `SEMANTIC_MIN_SIMILARITY` | `0.2` | Minimum cosine similarity for a semantic (k-NN) match in `/api/v1/search`. Relevant matches score about 0.22-0.6 with `all-MiniLM-L6-v2`, nonsense queries at most about 0.12. Lower it to return looser matches. |
 | `ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:5174` | Comma-separated origins allowed to call the API from a browser (CORS) |
 | `PHOTON_URL` | `https://photon.komoot.io` | Geocoder used to suggest places by name as users type in the Spatial filter ([Places API](api/places.md)). What users type there is sent to this server. Point it at a self-hosted Photon if traffic outgrows the public server's fair use. |
 | `PLACES_USER_AGENT` | `Auctus/2 (+https://github.com/VIDA-NYU/auctus_v2)` | How the backend identifies itself to the geocoder |
