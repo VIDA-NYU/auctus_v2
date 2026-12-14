@@ -130,6 +130,14 @@ _COLUMN_CORE_FIELDS = ("name", "structural_type", "semantic_types")
 _COLUMN_STAT_FIELDS = ("num_distinct_values", "mean", "std", "min", "max")
 
 
+# The sample is the dataset's first rows, so its values can be unrepresentative
+# (e.g. all from one year).
+_SAMPLE_NOTE = (
+    "Column types, statistics and example values come from a small sample of its rows: "
+    "do not present their ranges, such as years or dates, as the coverage of the whole dataset."
+)
+
+
 def build_profile_text(record: dict[str, Any]) -> str:
     """Render a trimmed, content-focused profile as a JSON string for AutoDDG.
 
@@ -151,7 +159,23 @@ def build_profile_text(record: dict[str, Any]) -> str:
         return ""
 
     profile: dict[str, Any] = {}
-    for key in ("nb_rows", "nb_columns", "types"):
+    # pm["nb_rows"] is the number of rows we sampled, not the dataset's size: given
+    # to the LLM as nb_rows, it ends up in the description ("contains 500 rows").
+    # Use the dataset's own row count (see dataset_size.py) and say so when the
+    # rest of the profile comes from a sample.
+    row_count = record.get("row_count")
+    if row_count is not None:
+        profile["nb_rows"] = row_count
+    if row_count is None:
+        profile["note"] = (
+            "The dataset's total number of rows is unknown. Do not state a number of rows. "
+            + _SAMPLE_NOTE
+        )
+    elif pm.get("nb_rows") is not None and pm["nb_rows"] < row_count:
+        profile["note"] = (
+            "nb_rows is the size of the whole dataset. " + _SAMPLE_NOTE
+        )
+    for key in ("nb_columns", "types"):
         if pm.get(key) is not None:
             profile[key] = pm[key]
 
