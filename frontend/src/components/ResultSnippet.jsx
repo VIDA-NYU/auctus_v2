@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import RichDescription from './RichDescription'
 import ColumnList from './ColumnList'
+import DataTypeTags from './DataTypeTags'
 import { datasetSize, datasetSizeTooltip } from '../utils/format'
 
 /**
@@ -11,7 +12,6 @@ export function ResultSnippet({ dataset }) {
   const {
     title = 'Untitled Dataset',
     description = 'No description available',
-    types = [],
     domain,
   } = dataset
 
@@ -65,19 +65,8 @@ export function ResultSnippet({ dataset }) {
           {expanded ? 'Show less' : 'Show more'}
         </button>
       )}
+      <DataTypeTags dataset={dataset} className="mt-3" />
       <ColumnList dataset={dataset} limit={6} className="mt-3" />
-      {types && types.length > 0 && (
-        <div className="mt-3 flex flex-wrap gap-2">
-          {types.map((type, idx) => (
-            <span
-              key={idx}
-              className="inline-block rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700"
-            >
-              {type}
-            </span>
-          ))}
-        </div>
-      )}
     </article>
   )
 }
