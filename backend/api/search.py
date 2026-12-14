@@ -54,8 +54,8 @@ class SearchQueryRequest(BaseModel):
     limit: int = 10
     offset: int = 0
     # Which description the BM25 part targets: original / ufd / sfd. The kNN part
-    # always reflects the original description (the dataset_vector is embedded from
-    # the title, category/tags and original description at ingest time), and the
+    # doesn't follow it (the dataset_vector is embedded from the title, AutoDDG
+    # description, category/tags and original description at ingest time), and the
     # BM25 part also searches category, tags and column names, so for a clean description-only
     # retrieval comparison use the pure-BM25 /search endpoint.
     description_source: Optional[str] = DEFAULT_DESCRIPTION_SOURCE
@@ -322,8 +322,9 @@ async def search(req: SearchQueryRequest):
     - keyword: BM25 over the title, the description chosen by
       `description_source`, the portal's category and tags, and the column
       names, tolerating typos in longer words;
-    - semantic: the datasets whose embedding (title, category and tags, and
-      original description; all-MiniLM-L6-v2) is closest to the query's,
+    - semantic: the datasets whose embedding (title, AutoDDG description,
+      category and tags, and original description; all-MiniLM-L6-v2) is
+      closest to the query's,
       keeping only those with a
       cosine similarity of at least `SEMANTIC_MIN_SIMILARITY`, so unrelated
       queries return nothing instead of the nearest datasets.

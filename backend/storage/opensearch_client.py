@@ -194,9 +194,10 @@ DATASETS_MAPPING = {
                     },
                 },
             },
-            # Embedding of the title, the portal's category and tags, and the
-            # original description (all-MiniLM-L6-v2, unit length; see
-            # embedding_text in storage/arq_worker.py). Lucene's HNSW applies search filters during the k-NN search
+            # Embedding of the title, the AutoDDG description, the portal's
+            # category and tags, and the original description (all-MiniLM-L6-v2,
+            # unit length; see embedding_text in storage/arq_worker.py).
+            # Lucene's HNSW applies search filters during the k-NN search
             # (nmslib, used before, can only filter its k results afterwards), and
             # cosine similarity is what the semantic search threshold is set in
             # (see api/search.py). Existing indexes keep their method until they

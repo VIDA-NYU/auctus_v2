@@ -175,7 +175,7 @@ python3 seed_synthetic.py
 
 **What this does:**
 1. Loads all datasets from `data/synthetic_datasets.json`
-2. Generates embeddings from each dataset's title, category/tags and description with `all-MiniLM-L6-v2` (the same text as real ingestion, `embedding_text()` in `storage/arq_worker.py`)
+2. Generates embeddings from each dataset's title, AutoDDG description, category/tags and description with `all-MiniLM-L6-v2` (the same text as real ingestion, `embedding_text()` in `storage/arq_worker.py`)
 3. Attaches `dataset_vector` and `embedding_metadata` to each document
 4. Bulk-indexes enriched documents into `auctus_catalog_master`
 

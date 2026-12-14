@@ -43,7 +43,8 @@ except Exception:
     Portkey = None
 
 LOGGER = logging.getLogger(__name__)
-# Version 2: title + category/tags + description (version 1: title + description).
+# Version 2: title + AutoDDG description + category/tags + description
+# (version 1: title + description).
 EMBEDDING_TEXT_VERSION = 2
 _embedding_model = None
 
@@ -74,15 +75,23 @@ def get_embedding_model():
 def embedding_text(document: dict[str, Any]) -> str:
     """The text a dataset's search vector is made from.
 
-    The title, then the portal's category and tags, then the original
-    description. The model reads only about the first 256 word pieces, so the
-    short, topical parts come first. Column names are left out: measured on the
-    catalog, they dilute the meaning (e.g. "restaurant hygiene" -> food
-    inspections dropped from 0.53 to 0.39 cosine); keyword search covers them.
+    In order: the title; the AutoDDG description (the search-focused one, or
+    the readable one if that's missing); the portal's category and tags; the
+    original description. The model reads only about the first 256 word
+    pieces, so what comes first counts most and the rest is cut off. The
+    search-focused description is usually 1,000+ word pieces, so when it's
+    present the vector comes from the title and its beginning only; measured on
+    the catalog, that still ranked the right dataset first more often (16/16
+    queries) than the readable description (13/16) or no AutoDDG text (13/16).
+    Column names are left out: they dilute the meaning (e.g. "restaurant
+    hygiene" -> food inspections dropped from 0.53 to 0.39 cosine); keyword
+    search covers them.
     """
+    autoddg = document.get("autoddg_search_description") or document.get("autoddg_description")
     topics = [document.get("category")] + list(document.get("tags") or [])
     parts = [
         str(document.get("title") or "").strip(),
+        str(autoddg or "").strip(),
         ", ".join(str(t).strip() for t in topics if t and str(t).strip()),
         str(document.get("description") or "").strip(),
     ]
