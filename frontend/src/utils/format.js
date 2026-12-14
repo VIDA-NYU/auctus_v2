@@ -44,3 +44,23 @@ export function datasetSizeTooltip(dataset) {
   }
   return shape || undefined
 }
+
+/**
+ * When the portal last updated a dataset, e.g. "4/1/2025, 9:33:32 PM" in the
+ * viewer's locale, or null. Uses `source_updated_at` (a timestamp), falling
+ * back to `last_update_date` (a date only, shown without a time).
+ */
+export function datasetUpdated(dataset) {
+  const timestamp = dataset?.source_updated_at
+  if (timestamp) {
+    const date = new Date(timestamp)
+    if (!Number.isNaN(date.getTime())) return { text: date.toLocaleString(), iso: date.toISOString() }
+  }
+  const day = dataset?.last_update_date
+  if (day && /^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    // Parse as a local date, so it isn't shifted by the time zone.
+    const [y, m, d] = day.split('-').map(Number)
+    return { text: new Date(y, m - 1, d).toLocaleDateString(), iso: day }
+  }
+  return null
+}

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ExternalLink } from 'lucide-react'
 import RichDescription from './RichDescription'
+import ColumnList from './ColumnList'
+import DataTypeTags from './DataTypeTags'
 import { datasetSize, datasetSizeTooltip } from '../utils/format'
 
 /**
@@ -11,7 +12,6 @@ export function ResultSnippet({ dataset }) {
   const {
     title = 'Untitled Dataset',
     description = 'No description available',
-    types = [],
     domain,
   } = dataset
 
@@ -34,60 +34,39 @@ export function ResultSnippet({ dataset }) {
 
   return (
     <article className="border-b border-slate-200 px-6 py-5 transition hover:bg-slate-50">
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex-1">
-          <h3 className="text-lg font-semibold text-slate-900 hover:text-[#64518c] transition">
-            {title}
-            {size && (
-              <span className="ml-1.5 text-sm font-normal text-slate-500" title={datasetSizeTooltip(dataset)}>
-                ({size})
-              </span>
-            )}
-          </h3>
-          {domain && (
-            <p className="mt-0.5 text-sm text-slate-500">{domain}</p>
-          )}
-          <RichDescription
-            ref={descriptionRef}
-            text={description}
-            className={`mt-2 text-sm text-slate-600 leading-relaxed ${expanded ? '' : 'line-clamp-3'}`}
-          />
-          {(overflows || expanded) && (
-            <button
-              type="button"
-              onClick={(e) => {
-                // The whole snippet selects the dataset; only toggle here.
-                e.stopPropagation()
-                setExpanded((v) => !v)
-              }}
-              onKeyPress={(e) => e.stopPropagation()}
-              aria-expanded={expanded}
-              className="mt-1 text-xs font-medium text-[#64518c] hover:underline focus:outline-none focus:ring-2 focus:ring-[#64518c] rounded"
-            >
-              {expanded ? 'Show less' : 'Show more'}
-            </button>
-          )}
-          {types && types.length > 0 && (
-            <div className="mt-3 flex flex-wrap gap-2">
-              {types.map((type, idx) => (
-                <span
-                  key={idx}
-                  className="inline-block rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700"
-                >
-                  {type}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
+      <h3 className="text-lg font-semibold text-slate-900 hover:text-[#64518c] transition">
+        {title}
+        {size && (
+          <span className="ml-1.5 text-sm font-normal text-slate-500" title={datasetSizeTooltip(dataset)}>
+            ({size})
+          </span>
+        )}
+      </h3>
+      {domain && (
+        <p className="mt-0.5 text-sm text-slate-500">{domain}</p>
+      )}
+      <RichDescription
+        ref={descriptionRef}
+        text={description}
+        className={`mt-2 text-sm text-slate-600 leading-relaxed ${expanded ? '' : 'line-clamp-3'}`}
+      />
+      {(overflows || expanded) && (
         <button
           type="button"
-          className="mt-1 flex-shrink-0 rounded-lg p-2 text-slate-400 transition hover:bg-slate-200 hover:text-[#64518c] focus:outline-none focus:ring-2 focus:ring-[#64518c]"
-          aria-label={`View details for ${title}`}
+          onClick={(e) => {
+            // The whole snippet selects the dataset; only toggle here.
+            e.stopPropagation()
+            setExpanded((v) => !v)
+          }}
+          onKeyPress={(e) => e.stopPropagation()}
+          aria-expanded={expanded}
+          className="mt-1 text-xs font-medium text-[#64518c] hover:underline focus:outline-none focus:ring-2 focus:ring-[#64518c] rounded"
         >
-          <ExternalLink className="h-5 w-5" aria-hidden="true" />
+          {expanded ? 'Show less' : 'Show more'}
         </button>
-      </div>
+      )}
+      <DataTypeTags dataset={dataset} className="mt-3" />
+      <ColumnList dataset={dataset} limit={6} className="mt-3" />
     </article>
   )
 }

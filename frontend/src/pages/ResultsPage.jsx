@@ -7,6 +7,7 @@ import SearchBar from '../components/ui/SearchBar'
 import FilterDropdown from '../components/ui/FilterDropdown'
 import BBoxPickerMap from '../components/BBoxPickerMap'
 import DatasetResults from '../components/DatasetResults'
+import SourceFilter from '../components/SourceFilter'
 
 const FILTER_CATEGORIES = [
   { id: 'source', label: 'Source' },
@@ -150,25 +151,11 @@ function ResultsPage() {
                 onToggle={() => toggleFilter(id)}
               >
                 {id === 'source' && (
-                  <div className="grid min-w-72 grid-cols-2 gap-3">
-                    {sourceOptions.map((opt) => (
-                      <label key={opt} className="inline-flex cursor-pointer items-center gap-2 text-sm hover:text-[#64518c]">
-                        <input
-                          type="checkbox"
-                          checked={Array.isArray(editFilters.source) && editFilters.source.includes(opt)}
-                          onChange={() => {
-                            const arr = Array.isArray(editFilters.source) ? [...editFilters.source] : []
-                            const idx = arr.indexOf(opt)
-                            if (idx === -1) arr.push(opt)
-                            else arr.splice(idx, 1)
-                            updateEditFilter('source', arr)
-                          }}
-                          className="h-4 w-4 cursor-pointer rounded border-slate-200 text-[#64518c] focus:ring-[#64518c]"
-                        />
-                        <span className="text-slate-700">{opt}</span>
-                      </label>
-                    ))}
-                  </div>
+                  <SourceFilter
+                    options={sourceOptions}
+                    selected={editFilters.source}
+                    onChange={(arr) => updateEditFilter('source', arr)}
+                  />
                 )}
 
                 {id === 'dataType' && (

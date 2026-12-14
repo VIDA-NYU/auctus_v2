@@ -395,16 +395,32 @@ def _merge_profiler_output(
 
 
 def _run_profiler(sample_path: Path) -> Any:
-    """Load the CSV sample and run atlas-profiler on it (blocking)."""
+    """Load the CSV sample and run atlas-profiler on it (blocking).
+
+    With ``plots=True`` the profiler also stores each column's distribution
+    (``columns[].plot``), shown in the dataset sample view; plots are not
+    indexed (see opensearch_client.py). numpy's histogram can fail on some
+    columns (e.g. "Too many bins for data range" for huge values close
+    together), which would fail the whole profile, so then profile again
+    without plots.
+    """
     df = pd.read_csv(sample_path)
-    return process_dataset(
-        df,
-        geo_classifier=True,
-        geo_classifier_threshold=0.5,
-        coverage=True,
-        plots=False,
-        include_sample=True,
-    )
+
+    def run(plots: bool) -> Any:
+        return process_dataset(
+            df,
+            geo_classifier=True,
+            geo_classifier_threshold=0.5,
+            coverage=True,
+            plots=plots,
+            include_sample=True,
+        )
+
+    try:
+        return run(plots=True)
+    except ValueError as exc:
+        LOGGER.warning("Profiling with plots failed (%s); profiling again without plots", exc)
+        return run(plots=False)
 
 
 async def build_validation_record(
