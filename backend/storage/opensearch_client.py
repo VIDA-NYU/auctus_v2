@@ -346,7 +346,6 @@ def init_db():
                             "provider": {"type": "keyword"},
                             "landing_page_url": {"type": "keyword", "index": False},
                             **SIZE_FIELD_MAPPINGS,
-                            **TOPIC_FIELD_MAPPINGS,
                             "spatial_coverage": {
                                 "properties": {"areas": {"type": "geo_shape"}},
                             },
@@ -355,6 +354,20 @@ def init_db():
                 )
             except Exception as exc:
                 logger.debug("Could not update dataset index mapping with portal fields: %s", exc)
+            # Separately, so a conflict above (e.g. a size field created earlier
+            # by dynamic mapping with another type) doesn't leave them out:
+            # search and its spelling suggestions query these fields.
+            try:
+                client.indices.put_mapping(
+                    index=AUCTUS_INDEX_NAME,
+                    body={"properties": TOPIC_FIELD_MAPPINGS},
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Could not add the category/tags fields to the %s mapping: %s",
+                    AUCTUS_INDEX_NAME,
+                    exc,
+                )
             # Pre-existing indices were created before the evaluation-arm description
             # fields existed. Without this, the first ingested document would create
             # them via dynamic mapping with the wrong analyzer (no English stopwords),

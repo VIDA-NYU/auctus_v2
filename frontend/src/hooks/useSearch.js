@@ -7,13 +7,15 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
  * Hook to search datasets from the FastAPI backend.
  * @param {string} query - The search query
  * @param {object} filters - Optional filter object
- * @returns {object} { results, loading, error, totalResults }
+ * @returns {object} { results, loading, error, totalResults, suggestion }
+ *   `suggestion`: a corrected spelling of the query when nothing was found, or null.
  */
 export function useSearch(query, filters = {}) {
   const [results, setResults] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [totalResults, setTotalResults] = useState(0)
+  const [suggestion, setSuggestion] = useState(null)
 
   useEffect(() => {
     // Allow search if query is present OR if filters are set
@@ -27,6 +29,7 @@ export function useSearch(query, filters = {}) {
     if (!hasQuery && !hasSources && !hasTypes && !hasTemporalStart && !hasTemporalEnd && !hasBbox) {
       setResults([])
       setTotalResults(0)
+      setSuggestion(null)
       setError(null)
       return
     }
@@ -51,6 +54,7 @@ export function useSearch(query, filters = {}) {
 
         setResults(response.data.results || [])
         setTotalResults(response.data.total || 0)
+        setSuggestion(response.data.suggestion || null)
       } catch (err) {
         console.error('Search error:', err)
         setError(
@@ -60,6 +64,7 @@ export function useSearch(query, filters = {}) {
         )
         setResults([])
         setTotalResults(0)
+        setSuggestion(null)
       } finally {
         setLoading(false)
       }
@@ -68,5 +73,5 @@ export function useSearch(query, filters = {}) {
     performSearch()
   }, [query, filters])
 
-  return { results, loading, error, totalResults }
+  return { results, loading, error, totalResults, suggestion }
 }

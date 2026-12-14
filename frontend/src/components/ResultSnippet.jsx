@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { Sparkles } from 'lucide-react'
 import RichDescription from './RichDescription'
 import ColumnList from './ColumnList'
 import DataTypeTags from './DataTypeTags'
@@ -16,6 +17,9 @@ export function ResultSnippet({ dataset }) {
   } = dataset
 
   const size = datasetSize(dataset)
+  // Found only by the semantic search: none of the search words appear in it.
+  const byMeaningOnly =
+    Array.isArray(dataset.matched_by) && dataset.matched_by.length === 1 && dataset.matched_by[0] === 'meaning'
   const [expanded, setExpanded] = useState(false)
   const [overflows, setOverflows] = useState(false)
   const descriptionRef = useRef(null)
@@ -44,6 +48,15 @@ export function ResultSnippet({ dataset }) {
       </h3>
       {domain && (
         <p className="mt-0.5 text-sm text-slate-500">{domain}</p>
+      )}
+      {byMeaningOnly && (
+        <p
+          className="mt-1 inline-flex items-center gap-1 text-xs text-slate-500"
+          title="None of your search words appear in this dataset. It was found because its topic is similar to your search."
+        >
+          <Sparkles className="h-3 w-3 text-[#64518c]" aria-hidden="true" />
+          Matched by meaning
+        </p>
       )}
       <RichDescription
         ref={descriptionRef}

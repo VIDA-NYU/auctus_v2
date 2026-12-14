@@ -66,7 +66,14 @@ function ResultsPage() {
     })
   }, [query, filtersFromParams])
 
-  const { results, loading, error, totalResults } = useSearch(query, filtersFromParams)
+  const { results, loading, error, totalResults, suggestion } = useSearch(query, filtersFromParams)
+
+  // Search again for the suggested spelling, keeping the filters.
+  const searchSuggestion = () => {
+    const params = new URLSearchParams(searchParams)
+    params.set('q', suggestion)
+    setSearchParams(params)
+  }
 
   // Keep sources already in the URL visible even if the portal list doesn't
   // have them (e.g. an old link), so they can still be unticked.
@@ -237,6 +244,19 @@ function ResultsPage() {
           ) : results.length === 0 && !loading ? (
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-12 text-center">
               <p className="text-lg font-medium text-slate-900">No datasets found</p>
+              {suggestion && (
+                <p className="mt-3 text-base text-slate-700">
+                  Did you mean{' '}
+                  <button
+                    type="button"
+                    onClick={searchSuggestion}
+                    className="font-semibold italic text-[#64518c] hover:underline focus:outline-none focus:ring-2 focus:ring-[#64518c] rounded"
+                  >
+                    {suggestion}
+                  </button>
+                  ?
+                </p>
+              )}
               <p className="mt-2 text-sm text-slate-600">
                 Try adjusting your search terms or filters to find what you're looking for.
               </p>
