@@ -18,7 +18,10 @@
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
     "react-leaflet": "^5.0.0",
-    "react-router-dom": "^7.15.0"
+    "react-router-dom": "^7.15.0",
+    "vega": "^6.4.2",
+    "vega-embed": "^7.5.0",
+    "vega-lite": "^6.5.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
