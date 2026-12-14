@@ -52,6 +52,7 @@ backend/
 | File | Purpose |
 |------|---------|
 | **main.py** | FastAPI application factory; registers the `api.search` router; manages OpenSearch initialization via lifespan hook; responds to `/` health check |
+| **api/interpret.py** | Defines `POST /api/v1/interpret`; turns a natural-language query into a topic and search filters with an LLM (Portkey), checking the answer against what the filters accept |
 | **api/search.py** | Core search business logic; defines `POST /api/v1/search`; runs a keyword (BM25) and a semantic (k-NN, filtered, with a minimum similarity) search and combines their normalized scores |
 | **crawlers/socrata/crawler.py** | Discovers Socrata dataset IDs from the active portal using the centralized config |
 | **crawlers/socrata/transformer.py** | Streams CSV samples, profiles datasets with atlas-profiler, and normalizes catalog metadata |

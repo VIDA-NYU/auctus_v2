@@ -133,14 +133,24 @@ async def find_places(
     Returns:
         `{"places": [{"name", "label", "type", "bbox"}]}`. `bbox` is `[min_lon, min_lat, max_lon, max_lat]` (the format of the search API's `bbox` filter) and `label` is the full name, e.g. "Brooklyn, New York, United States".
     """
+    try:
+        places = await lookup_places(q, limit)
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("Place lookup failed for %r: %s", q, exc)
+        raise HTTPException(status_code=502, detail="Place lookup is unavailable right now")
+    return {"places": places}
+
+
+async def lookup_places(q: str, limit: int = 6) -> list[dict[str, Any]]:
+    """Places matching `q` (see find_places), from the cache or Photon.
+
+    Raises httpx.HTTPError or ValueError when Photon can't be reached or
+    answers with something unusable.
+    """
     query = " ".join(q.split())
     key = f"{limit}:{query.lower()}"
     places = _cache_get(key)
     if places is None:
-        try:
-            places = await _photon_search(query, limit)
-        except (httpx.HTTPError, ValueError) as exc:
-            logger.warning("Place lookup failed for %r: %s", query, exc)
-            raise HTTPException(status_code=502, detail="Place lookup is unavailable right now")
+        places = await _photon_search(query, limit)
         _cache_put(key, places)
-    return {"places": places}
+    return places

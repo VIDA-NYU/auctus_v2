@@ -77,6 +77,9 @@ services:
       context: ./backend
     image: auctus-backend:local
     container_name: auctus-backend
+    # PORTKEY_API_KEY, for understanding natural-language queries (api/interpret.py).
+    env_file:
+      - ./backend/.env
     environment:
       - PYTHONUNBUFFERED=1
       - OPENSEARCH_HOST=opensearch
@@ -94,6 +97,13 @@ services:
       # populated; the in-code fallback stays "original" to protect existing
       # indices that have not been re-ingested.
       - DEFAULT_DESCRIPTION_SOURCE=sfd
+      # Backup LLM for natural-language queries when Portkey fails: Ollama on
+      # this machine (`ollama pull qwen2.5:7b`). Without Ollama, queries are
+      # searched as typed when Portkey fails.
+      - QUERY_FALLBACK_URL=http://host.docker.internal:11434/v1
+      - QUERY_FALLBACK_MODEL=qwen2.5:7b
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - 8000:8000
     depends_on:

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import axios from 'axios'
 import { useSearch } from '../hooks/useSearch'
 import { usePortals } from '../hooks/usePortals'
 import { ResultSnippet } from '../components/ResultSnippet'
@@ -8,6 +9,16 @@ import FilterDropdown from '../components/ui/FilterDropdown'
 import BBoxPickerMap from '../components/BBoxPickerMap'
 import DatasetResults from '../components/DatasetResults'
 import SourceFilter from '../components/SourceFilter'
+import QueryInterpretation from '../components/QueryInterpretation'
+import {
+  carryInterpretation,
+  needsInterpretation,
+  searchKeywords,
+  withExactWords,
+  withInterpretation,
+} from '../utils/interpretation'
+
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 
 const FILTER_CATEGORIES = [
   { id: 'source', label: 'Source' },
@@ -66,12 +77,37 @@ function ResultsPage() {
     })
   }, [query, filtersFromParams])
 
-  const { results, loading, error, totalResults, suggestion } = useSearch(query, filtersFromParams)
+  // A natural-language query is first turned into a topic and filters (see
+  // utils/interpretation.js); the search waits until that is in the URL.
+  const interpreting = needsInterpretation(searchParams)
+  const keywords = searchKeywords(searchParams)
+
+  useEffect(() => {
+    if (!needsInterpretation(searchParams)) return undefined
+    let cancelled = false
+    axios
+      .post(`${API_BASE_URL}/api/v1/interpret`, { query: searchParams.get('q') })
+      .then((response) => response.data)
+      .catch(() => null) // search the query as typed
+      .then((result) => {
+        if (!cancelled) setSearchParams(withInterpretation(searchParams, result), { replace: true })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [searchParams, setSearchParams])
+
+  const { results, loading, error, totalResults, suggestion } = useSearch(keywords, filtersFromParams, !interpreting)
 
   // Search again for the suggested spelling, keeping the filters.
   const searchSuggestion = () => {
     const params = new URLSearchParams(searchParams)
     params.set('q', suggestion)
+    // A spelling fix of the exact words, searched as such.
+    params.delete('topic')
+    params.delete('auto')
+    params.delete('place')
+    params.set('exact', '1')
     setSearchParams(params)
   }
 
@@ -109,7 +145,7 @@ function ResultsPage() {
     if (editFilters.temporal_end) params.set('temporal_end', editFilters.temporal_end)
     if (editFilters.bbox) params.set('bbox', editFilters.bbox.join(','))
 
-    setSearchParams(params)
+    setSearchParams(carryInterpretation(searchParams, params))
   }
 
   const getActiveCount = (filterId) => {
@@ -147,6 +183,7 @@ function ResultsPage() {
             showLogo={true}
             placeholder="Search datasets..."
           />
+          <QueryInterpretation params={searchParams} onExactWords={() => setSearchParams(withExactWords(searchParams))} />
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
             {FILTER_CATEGORIES.map(({ id, label }) => (
@@ -223,7 +260,9 @@ function ResultsPage() {
 
       <div className="flex min-h-0 flex-1 bg-white px-0 lg:px-6 py-8">
         <div className="min-h-0 w-full">
-          {loading ? (
+          {interpreting ? (
+            <p className="text-center text-slate-600">Understanding your search…</p>
+          ) : loading ? (
             <div className="space-y-4">
               <p className="text-center text-slate-600">
                 Searching {totalResults.toLocaleString()}+ datasets...
@@ -265,7 +304,12 @@ function ResultsPage() {
             <div className="flex min-h-0 h-full flex-col">
               <p className="mb-2 text-sm text-slate-600">
                 Found <span className="font-semibold text-slate-900">{totalResults}</span> dataset
-                {totalResults !== 1 ? 's' : ''} for "<span className="font-semibold text-[#64518c]">{query}</span>"
+                {totalResults !== 1 ? 's' : ''}
+                {keywords && (
+                  <>
+                    {' '}for "<span className="font-semibold text-[#64518c]">{keywords}</span>"
+                  </>
+                )}
               </p>
               <div className="min-h-0 flex-1">
               <DatasetResults results={results} selectedDataset={selectedDataset} setSelectedDataset={setSelectedDataset} />
