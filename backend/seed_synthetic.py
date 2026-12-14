@@ -83,34 +83,12 @@ def main():
         print("Install with: pip install sentence-transformers")
         sys.exit(1)
 
-    print("Loading embedding model 'all-MiniLM-L6-v2'...")
-    model = SentenceTransformer("all-MiniLM-L6-v2")
+    # Same text and model as real ingestion (storage/arq_worker.py).
+    from storage.arq_worker import attach_embedding, get_embedding_model
 
-    texts = []
-    for doc in docs:
-        title = doc.get("title") or ""
-        descr = doc.get("description") or ""
-        texts.append(f"{title}\n\n{descr}")
-
-    print(f"Generating embeddings for {len(texts)} documents...")
-    try:
-        embeddings = model.encode(texts, convert_to_numpy=True)
-    except Exception as exc:
-        print("Error generating embeddings:", exc)
-        raise
-
-    for i, doc in enumerate(docs):
-        vec = embeddings[i]
-        try:
-            vec_list = vec.tolist()
-        except Exception:
-            vec_list = [float(x) for x in vec]
-
-        doc["dataset_vector"] = vec_list
-        doc["embedding_metadata"] = {
-            "model_name": "all-MiniLM-L6-v2",
-            "version": 1,
-        }
+    model = get_embedding_model()
+    print(f"Generating embeddings for {len(docs)} documents...")
+    docs = [attach_embedding(doc, model=model) for doc in docs]
 
     success_count = bulk_index(client, docs)
     client.indices.refresh(index=AUCTUS_INDEX_NAME)

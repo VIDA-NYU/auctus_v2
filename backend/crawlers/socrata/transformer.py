@@ -136,7 +136,10 @@ async def fetch_socrata_metadata(client: httpx.AsyncClient, dataset_id: str, bas
     title = payload.get("name") or payload.get("title") or payload.get("displayName") or dataset_id
     description = payload.get("description") or payload.get("notes") or payload.get("blurb") or ""
     publisher = payload.get("ownerDisplayName") or payload.get("attribution") or payload.get("ownerName") or ""
-    
+    # The portal's own topic labels, e.g. "Health" and ["restaurant", "food", "inspection"].
+    category = str(payload.get("category") or "").strip() or None
+    tags = [str(t).strip() for t in payload.get("tags") or [] if str(t).strip()]
+
     download_url = (
         payload.get("downloadUrl")
         or payload.get("csvDownloadUrl")
@@ -148,6 +151,8 @@ async def fetch_socrata_metadata(client: httpx.AsyncClient, dataset_id: str, bas
         "title": title,
         "description": description,
         "publisher": publisher,
+        "category": category,
+        "tags": tags,
         "source": "Socrata",
         "last_update_date": _normalize_iso_date(payload.get("rowsUpdatedAt") or payload.get("viewLastModified")),
         "download_url": download_url,
@@ -518,6 +523,8 @@ async def build_validation_record(
         "id": socrata["id"],
         "title": socrata["title"],
         "description": socrata["description"],
+        "category": socrata["category"],
+        "tags": socrata["tags"],
         "source": socrata["source"],
         "download_url": socrata["download_url"],
         "sample": sample_csv,

@@ -18,6 +18,7 @@ from providers import add_dataset_links
 from storage.opensearch_client import (
     AUCTUS_INDEX_NAME,
     DEFAULT_DESCRIPTION_SOURCE,
+    EMBEDDING_MODEL_NAME,
     description_fields_for,
 )
 
@@ -34,7 +35,6 @@ except Exception:  # pragma: no cover - runtime
     SentenceTransformer = None
 
 router = APIRouter()
-EMBEDDING_MODEL_NAME = "all-MiniLM-L6-v2"
 
 
 @lru_cache(maxsize=1)
@@ -54,8 +54,9 @@ class SearchQueryRequest(BaseModel):
     limit: int = 10
     offset: int = 0
     # Which description the BM25 part targets: original / ufd / sfd. The kNN part
-    # always reflects the original description (the dataset_vector is embedded from
-    # title + original description at ingest time), so for a clean description-only
+    # doesn't follow it (the dataset_vector is embedded from the title, AutoDDG
+    # description, category/tags and original description at ingest time), and the
+    # BM25 part also searches category, tags and column names, so for a clean description-only
     # retrieval comparison use the pure-BM25 /search endpoint.
     description_source: Optional[str] = DEFAULT_DESCRIPTION_SOURCE
 
@@ -110,6 +111,15 @@ SEMANTIC_MIN_SIMILARITY = float(os.getenv("SEMANTIC_MIN_SIMILARITY", "0.2"))
 # 0-1 by dividing by its best score for the query).
 KEYWORD_WEIGHT = 0.5
 SEMANTIC_WEIGHT = 0.5
+# Searched by the keyword part besides the title and the chosen description:
+# the portal's category and tags, and the column names.
+KEYWORD_EXTRA_FIELDS = ["category", "tags", "profiler_metadata.attribute_keywords"]
+# Typo tolerance: query words of 6-8 letters may differ by one edit ("salries"
+# -> "salaries"), longer words by two ("restaraunt" -> "restaurant"); shorter
+# words must match exactly, since one edit turns them into other words ("flood"
+# -> "food"). Fuzzy matches count half, so exact matches rank first.
+FUZZINESS = "AUTO:6,9"
+FUZZY_BOOST = 0.5
 # Candidates fetched from each part (at least offset + limit).
 CANDIDATES = 100
 # Never sent to clients: the embedding (384 floats) and the column plots.
@@ -152,11 +162,32 @@ def _cosine_from_score(score: float, space_type: str) -> float:
     return 1.0 - (1.0 / score - 1.0) / 2.0 if score > 0 else -1.0
 
 
+def _keyword_query(keywords, fields):
+    """Matches the keywords in `fields`, exactly or (counting less) with typos."""
+    return {
+        "bool": {
+            "should": [
+                {"multi_match": {"query": keywords, "fields": fields}},
+                {
+                    "multi_match": {
+                        "query": keywords,
+                        "fields": fields,
+                        "fuzziness": FUZZINESS,
+                        "prefix_length": 1,
+                        "boost": FUZZY_BOOST,
+                    }
+                },
+            ],
+            "minimum_should_match": 1,
+        }
+    }
+
+
 def _keyword_candidates(client, keywords, fields, filters, size):
     body = {
         "size": size,
         "_source": {"excludes": SOURCE_EXCLUDES},
-        "query": {"bool": {"must": [{"multi_match": {"query": keywords, "fields": fields}}], "filter": filters}},
+        "query": {"bool": {"must": [_keyword_query(keywords, fields)], "filter": filters}},
     }
     hits = client.search(index=AUCTUS_INDEX_NAME, body=body)["hits"]["hits"]
     return {h["_id"]: (float(h["_score"]), h["_source"]) for h in hits}
@@ -189,7 +220,8 @@ def _semantic_candidates(client, vector, filters, size):
 def _combine(keyword, semantic):
     """Rank the union of both parts by the weighted sum of their scaled scores.
 
-    Returns [(id, source)], best first.
+    Returns [(id, source, matched_by)], best first, where matched_by lists
+    "keywords" and/or "meaning" (the semantic part).
     """
     best_kw = max((s for s, _ in keyword.values()), default=0.0) or 1.0
     best_sem = max((s for s, _ in semantic.values()), default=0.0) or 1.0
@@ -200,7 +232,65 @@ def _combine(keyword, semantic):
         source = (keyword.get(doc_id) or semantic[doc_id])[1]
         scored.append((KEYWORD_WEIGHT * kw + SEMANTIC_WEIGHT * sem, kw, doc_id, source))
     scored.sort(key=lambda t: (-t[0], -t[1], t[2]))
-    return [(doc_id, source) for _, _, doc_id, source in scored]
+    return [
+        (doc_id, source, [m for m, part in (("keywords", keyword), ("meaning", semantic)) if doc_id in part])
+        for _, _, doc_id, source in scored
+    ]
+
+
+# "Did you mean": fields whose words are offered as spelling corrections, and
+# how close a correction must be (the suggester's score: 1 - edits / length, so
+# one edit in a 4-letter word is 0.75). Lower scores turn nonsense into words
+# ("asdf" -> "ads").
+SUGGEST_FIELDS = ["title", "tags", "category", "description"]
+SUGGEST_MIN_SCORE = 0.7
+
+
+def _suggestion(client, keywords, fields, filters):
+    """A corrected spelling of `keywords` that finds datasets, or None.
+
+    Only called when nothing matched. Each misspelled word is replaced by the
+    closest word in the catalog (from any of SUGGEST_FIELDS), and the result is
+    offered only if it matches some dataset under the same filters.
+    """
+    suggest = {"text": keywords}
+    for field in SUGGEST_FIELDS:
+        suggest[field] = {
+            "term": {
+                "field": field,
+                # Only words that don't occur in the field get corrections.
+                "suggest_mode": "missing",
+                "min_word_length": 3,
+                "prefix_length": 1,
+                "size": 1,
+            }
+        }
+    response = client.search(index=AUCTUS_INDEX_NAME, body={"size": 0, "suggest": suggest})
+
+    # Best correction per word (by its position in the query) across fields.
+    best = {}
+    for field in SUGGEST_FIELDS:
+        for entry in response.get("suggest", {}).get(field, []):
+            for option in entry.get("options", []):
+                if option["score"] < SUGGEST_MIN_SCORE:
+                    continue
+                key = (entry["offset"], entry["length"])
+                if key not in best or (option["score"], option["freq"]) > (best[key]["score"], best[key]["freq"]):
+                    best[key] = option
+    if not best:
+        return None
+
+    corrected = keywords
+    for (offset, length), option in sorted(best.items(), reverse=True):
+        corrected = corrected[:offset] + option["text"] + corrected[offset + length :]
+    if corrected.lower() == keywords.lower():
+        return None
+
+    count = client.count(
+        index=AUCTUS_INDEX_NAME,
+        body={"query": {"bool": {"must": [_keyword_query(corrected, fields)], "filter": filters}}},
+    )
+    return corrected if count.get("count", 0) > 0 else None
 
 
 AGGREGATIONS = {
@@ -229,10 +319,13 @@ async def search(req: SearchQueryRequest):
 
     With keywords, two searches run, both restricted by the filters:
 
-    - keyword: BM25 over the title and the description chosen by
-      `description_source`;
-    - semantic: the datasets whose embedding (title + original description,
-      all-MiniLM-L6-v2) is closest to the query's, keeping only those with a
+    - keyword: BM25 over the title, the description chosen by
+      `description_source`, the portal's category and tags, and the column
+      names, tolerating typos in longer words;
+    - semantic: the datasets whose embedding (title, AutoDDG description,
+      category and tags, and original description; all-MiniLM-L6-v2) is
+      closest to the query's,
+      keeping only those with a
       cosine similarity of at least `SEMANTIC_MIN_SIMILARITY`, so unrelated
       queries return nothing instead of the nearest datasets.
 
@@ -256,8 +349,12 @@ async def search(req: SearchQueryRequest):
         A dict with:
             - `total`: total number of matching datasets.
             - `results`: list of dataset source documents (without embeddings or plots).
+              With keywords, each has `matched_by`: "keywords" and/or "meaning"
+              (found by the semantic part).
             - `aggregations`: facet counts for `sources_count` and `types_count`
               over all matching datasets.
+            - `suggestion`: with keywords and no results, a corrected spelling
+              that finds datasets ("crme" -> "crime"), else null.
 
     Raises:
         HTTPException: If required backends or dependencies are missing or an
@@ -329,17 +426,17 @@ async def search(req: SearchQueryRequest):
         total = resp.get("hits", {}).get("total")
         total_count = total.get("value", 0) if isinstance(total, dict) else int(total or 0)
         results = [_clean_result(h.get("_source", {})) for h in resp.get("hits", {}).get("hits", [])]
-        return {"total": total_count, "results": results, "aggregations": resp.get("aggregations", {})}
+        return {"total": total_count, "results": results, "aggregations": resp.get("aggregations", {}), "suggestion": None}
 
     try:
-        description_fields = description_fields_for(req.description_source)
+        keyword_fields = description_fields_for(req.description_source) + KEYWORD_EXTRA_FIELDS
     except ValueError as exc:
         # A typo'd source must not silently fall back to the default arm.
         raise HTTPException(status_code=400, detail=str(exc))
 
     candidates = max(CANDIDATES, req.offset + req.limit)
     try:
-        keyword = _keyword_candidates(client, keywords, description_fields, filter_clauses, candidates)
+        keyword = _keyword_candidates(client, keywords, keyword_fields, filter_clauses, candidates)
         semantic = _semantic_candidates(client, build_query_vector(keywords), filter_clauses, candidates)
         ranked = _combine(keyword, semantic)
 
@@ -349,7 +446,7 @@ async def search(req: SearchQueryRequest):
             "bool": {
                 "filter": filter_clauses,
                 "should": [
-                    {"multi_match": {"query": keywords, "fields": description_fields}},
+                    _keyword_query(keywords, keyword_fields),
                     {"ids": {"values": list(semantic)}},
                 ],
                 "minimum_should_match": 1,
@@ -367,6 +464,18 @@ async def search(req: SearchQueryRequest):
     total = counts.get("hits", {}).get("total")
     total_count = total.get("value", 0) if isinstance(total, dict) else int(total or 0)
     page = ranked[req.offset : req.offset + req.limit]
-    results = [_clean_result(source) for _, source in page]
+    results = [{**_clean_result(source), "matched_by": matched_by} for _, source, matched_by in page]
 
-    return {"total": total_count, "results": results, "aggregations": counts.get("aggregations", {})}
+    suggestion = None
+    if total_count == 0:
+        try:
+            suggestion = _suggestion(client, keywords, keyword_fields, filter_clauses)
+        except Exception:
+            suggestion = None  # a missing suggestion shouldn't fail the search
+
+    return {
+        "total": total_count,
+        "results": results,
+        "aggregations": counts.get("aggregations", {}),
+        "suggestion": suggestion,
+    }

@@ -14,7 +14,7 @@ Each dataset is enriched with:
 - Rich profiler metadata (column statistics, structural/semantic types, data quality metrics)
 
 The hybrid search strategy flexibly combines:
-- **Lexical scoring** via multi-field `multi_match` (title^2 + description)
+- **Lexical scoring** via multi-field `multi_match` (title^2 + description + category, tags and column names), tolerating typos in longer words
 - **Semantic scoring** via k-NN vector similarity on dataset embeddings
 - **Hard filters** for source, data types, temporal ranges, and spatial bounding boxes
 
@@ -175,7 +175,7 @@ python3 seed_synthetic.py
 
 **What this does:**
 1. Loads all datasets from `data/synthetic_datasets.json`
-2. Generates embeddings by passing each `title + description` through `all-MiniLM-L6-v2`
+2. Generates embeddings from each dataset's title, AutoDDG description, category/tags and description with `all-MiniLM-L6-v2` (the same text as real ingestion, `embedding_text()` in `storage/arq_worker.py`)
 3. Attaches `dataset_vector` and `embedding_metadata` to each document
 4. Bulk-indexes enriched documents into `auctus_catalog_master`
 
