@@ -181,13 +181,19 @@ DATASETS_MAPPING = {
                     },
                 },
             },
+            # Embedding of title + original description (all-MiniLM-L6-v2, unit
+            # length). Lucene's HNSW applies search filters during the k-NN search
+            # (nmslib, used before, can only filter its k results afterwards), and
+            # cosine similarity is what the semantic search threshold is set in
+            # (see api/search.py). Existing indexes keep their method until they
+            # are recreated (make reset-index); the search handles both.
             "dataset_vector": {
                 "type": "knn_vector",
                 "dimension": 384,
                 "method": {
                     "name": "hnsw",
-                    "engine": "nmslib",
-                    
+                    "engine": "lucene",
+                    "space_type": "cosinesimil",
                 },
             },
             "relevance_score": {"type": "float"},
