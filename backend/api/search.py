@@ -18,6 +18,7 @@ from providers import add_dataset_links
 from storage.opensearch_client import (
     AUCTUS_INDEX_NAME,
     DEFAULT_DESCRIPTION_SOURCE,
+    EMBEDDING_MODEL_NAME,
     description_fields_for,
 )
 
@@ -34,7 +35,6 @@ except Exception:  # pragma: no cover - runtime
     SentenceTransformer = None
 
 router = APIRouter()
-EMBEDDING_MODEL_NAME = "all-MiniLM-L6-v2"
 
 
 @lru_cache(maxsize=1)
@@ -55,7 +55,8 @@ class SearchQueryRequest(BaseModel):
     offset: int = 0
     # Which description the BM25 part targets: original / ufd / sfd. The kNN part
     # always reflects the original description (the dataset_vector is embedded from
-    # title + original description at ingest time), so for a clean description-only
+    # the title, category/tags and original description at ingest time), and the
+    # BM25 part also searches category, tags and column names, so for a clean description-only
     # retrieval comparison use the pure-BM25 /search endpoint.
     description_source: Optional[str] = DEFAULT_DESCRIPTION_SOURCE
 
@@ -110,6 +111,15 @@ SEMANTIC_MIN_SIMILARITY = float(os.getenv("SEMANTIC_MIN_SIMILARITY", "0.2"))
 # 0-1 by dividing by its best score for the query).
 KEYWORD_WEIGHT = 0.5
 SEMANTIC_WEIGHT = 0.5
+# Searched by the keyword part besides the title and the chosen description:
+# the portal's category and tags, and the column names.
+KEYWORD_EXTRA_FIELDS = ["category", "tags", "profiler_metadata.attribute_keywords"]
+# Typo tolerance: query words of 6-8 letters may differ by one edit ("salries"
+# -> "salaries"), longer words by two ("restaraunt" -> "restaurant"); shorter
+# words must match exactly, since one edit turns them into other words ("flood"
+# -> "food"). Fuzzy matches count half, so exact matches rank first.
+FUZZINESS = "AUTO:6,9"
+FUZZY_BOOST = 0.5
 # Candidates fetched from each part (at least offset + limit).
 CANDIDATES = 100
 # Never sent to clients: the embedding (384 floats) and the column plots.
@@ -152,11 +162,32 @@ def _cosine_from_score(score: float, space_type: str) -> float:
     return 1.0 - (1.0 / score - 1.0) / 2.0 if score > 0 else -1.0
 
 
+def _keyword_query(keywords, fields):
+    """Matches the keywords in `fields`, exactly or (counting less) with typos."""
+    return {
+        "bool": {
+            "should": [
+                {"multi_match": {"query": keywords, "fields": fields}},
+                {
+                    "multi_match": {
+                        "query": keywords,
+                        "fields": fields,
+                        "fuzziness": FUZZINESS,
+                        "prefix_length": 1,
+                        "boost": FUZZY_BOOST,
+                    }
+                },
+            ],
+            "minimum_should_match": 1,
+        }
+    }
+
+
 def _keyword_candidates(client, keywords, fields, filters, size):
     body = {
         "size": size,
         "_source": {"excludes": SOURCE_EXCLUDES},
-        "query": {"bool": {"must": [{"multi_match": {"query": keywords, "fields": fields}}], "filter": filters}},
+        "query": {"bool": {"must": [_keyword_query(keywords, fields)], "filter": filters}},
     }
     hits = client.search(index=AUCTUS_INDEX_NAME, body=body)["hits"]["hits"]
     return {h["_id"]: (float(h["_score"]), h["_source"]) for h in hits}
@@ -229,10 +260,12 @@ async def search(req: SearchQueryRequest):
 
     With keywords, two searches run, both restricted by the filters:
 
-    - keyword: BM25 over the title and the description chosen by
-      `description_source`;
-    - semantic: the datasets whose embedding (title + original description,
-      all-MiniLM-L6-v2) is closest to the query's, keeping only those with a
+    - keyword: BM25 over the title, the description chosen by
+      `description_source`, the portal's category and tags, and the column
+      names, tolerating typos in longer words;
+    - semantic: the datasets whose embedding (title, category and tags, and
+      original description; all-MiniLM-L6-v2) is closest to the query's,
+      keeping only those with a
       cosine similarity of at least `SEMANTIC_MIN_SIMILARITY`, so unrelated
       queries return nothing instead of the nearest datasets.
 
@@ -332,14 +365,14 @@ async def search(req: SearchQueryRequest):
         return {"total": total_count, "results": results, "aggregations": resp.get("aggregations", {})}
 
     try:
-        description_fields = description_fields_for(req.description_source)
+        keyword_fields = description_fields_for(req.description_source) + KEYWORD_EXTRA_FIELDS
     except ValueError as exc:
         # A typo'd source must not silently fall back to the default arm.
         raise HTTPException(status_code=400, detail=str(exc))
 
     candidates = max(CANDIDATES, req.offset + req.limit)
     try:
-        keyword = _keyword_candidates(client, keywords, description_fields, filter_clauses, candidates)
+        keyword = _keyword_candidates(client, keywords, keyword_fields, filter_clauses, candidates)
         semantic = _semantic_candidates(client, build_query_vector(keywords), filter_clauses, candidates)
         ranked = _combine(keyword, semantic)
 
@@ -349,7 +382,7 @@ async def search(req: SearchQueryRequest):
             "bool": {
                 "filter": filter_clauses,
                 "should": [
-                    {"multi_match": {"query": keywords, "fields": description_fields}},
+                    _keyword_query(keywords, keyword_fields),
                     {"ids": {"values": list(semantic)}},
                 ],
                 "minimum_should_match": 1,

@@ -65,6 +65,18 @@ def description_fields_for(
     return fields
 
 
+# The model that embeds datasets (storage/arq_worker.py) and search queries
+# (api/search.py). Changing it means recreating the index: vectors from two
+# models can't be compared.
+EMBEDDING_MODEL_NAME = "all-MiniLM-L6-v2"
+
+# The portal's category and tags (Socrata). Text for keyword search, .keyword
+# for exact filters or facets later.
+TOPIC_FIELD_MAPPINGS = {
+    "category": {"type": "text", "analyzer": "text_analyzer", "fields": {"keyword": {"type": "keyword"}}},
+    "tags": {"type": "text", "analyzer": "text_analyzer", "fields": {"keyword": {"type": "keyword"}}},
+}
+
 # Size of the full dataset (see dataset_size.py).
 SIZE_FIELD_MAPPINGS = {
     "row_count": {"type": "long"},
@@ -116,6 +128,7 @@ DATASETS_MAPPING = {
             # AutoDDG-generated descriptions (UFD = readable, SFD = search-optimised).
             # Indexed so /search can rank on them as alternatives to the original.
             **GENERATED_DESCRIPTION_FIELD_MAPPINGS,
+            **TOPIC_FIELD_MAPPINGS,
             "source": {"type": "keyword"},
             "download_url": {"type": "keyword", "index": False},
             # The dataset's page on its portal (see providers/).
@@ -181,8 +194,9 @@ DATASETS_MAPPING = {
                     },
                 },
             },
-            # Embedding of title + original description (all-MiniLM-L6-v2, unit
-            # length). Lucene's HNSW applies search filters during the k-NN search
+            # Embedding of the title, the portal's category and tags, and the
+            # original description (all-MiniLM-L6-v2, unit length; see
+            # embedding_text in storage/arq_worker.py). Lucene's HNSW applies search filters during the k-NN search
             # (nmslib, used before, can only filter its k results afterwards), and
             # cosine similarity is what the semantic search threshold is set in
             # (see api/search.py). Existing indexes keep their method until they
@@ -332,6 +346,7 @@ def init_db():
                             "provider": {"type": "keyword"},
                             "landing_page_url": {"type": "keyword", "index": False},
                             **SIZE_FIELD_MAPPINGS,
+                            **TOPIC_FIELD_MAPPINGS,
                             "spatial_coverage": {
                                 "properties": {"areas": {"type": "geo_shape"}},
                             },

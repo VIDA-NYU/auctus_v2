@@ -18,7 +18,7 @@ from arq.connections import RedisSettings
 
 from crawlers.socrata.transformer import SourceUnavailableError, build_validation_record
 from storage.minio_client import get_storage_client, upload_heavy_profile
-from storage.opensearch_client import AUCTUS_INDEX_NAME, get_client
+from storage.opensearch_client import AUCTUS_INDEX_NAME, EMBEDDING_MODEL_NAME, get_client
 from dataset_size import apply_size_fields
 from providers import add_dataset_links, get_provider
 from run_pipeline_ingest import (
@@ -43,6 +43,8 @@ except Exception:
     Portkey = None
 
 LOGGER = logging.getLogger(__name__)
+# Version 2: title + category/tags + description (version 1: title + description).
+EMBEDDING_TEXT_VERSION = 2
 _embedding_model = None
 
 # Job-level retries when a portal can't provide a dataset's metadata or sample
@@ -64,9 +66,27 @@ def get_embedding_model():
         if SentenceTransformer is None:
             LOGGER.warning("sentence-transformers not installed; embeddings will be skipped")
             return None
-        LOGGER.info("Loading embedding model 'all-MiniLM-L6-v2'...")
-        _embedding_model = SentenceTransformer("all-MiniLM-L6-v2")
+        LOGGER.info("Loading embedding model %r...", EMBEDDING_MODEL_NAME)
+        _embedding_model = SentenceTransformer(EMBEDDING_MODEL_NAME)
     return _embedding_model
+
+
+def embedding_text(document: dict[str, Any]) -> str:
+    """The text a dataset's search vector is made from.
+
+    The title, then the portal's category and tags, then the original
+    description. The model reads only about the first 256 word pieces, so the
+    short, topical parts come first. Column names are left out: measured on the
+    catalog, they dilute the meaning (e.g. "restaurant hygiene" -> food
+    inspections dropped from 0.53 to 0.39 cosine); keyword search covers them.
+    """
+    topics = [document.get("category")] + list(document.get("tags") or [])
+    parts = [
+        str(document.get("title") or "").strip(),
+        ", ".join(str(t).strip() for t in topics if t and str(t).strip()),
+        str(document.get("description") or "").strip(),
+    ]
+    return "\n\n".join(p for p in parts if p)
 
 
 def attach_embedding(document: dict[str, Any], model: Any | None = None) -> dict[str, Any]:
@@ -76,11 +96,9 @@ def attach_embedding(document: dict[str, Any], model: Any | None = None) -> dict
         return document
 
     try:
-        title = document.get("title", "") or ""
-        description = document.get("description", "") or ""
-        text = f"{title}\n\n{description}"
-
-        embedding_array = model.encode([text], convert_to_numpy=True)[0]
+        embedding_array = model.encode(
+            [embedding_text(document)], convert_to_numpy=True, normalize_embeddings=True
+        )[0]
         try:
             vec_list = embedding_array.tolist()
         except Exception:
@@ -88,8 +106,8 @@ def attach_embedding(document: dict[str, Any], model: Any | None = None) -> dict
 
         document["dataset_vector"] = vec_list
         document["embedding_metadata"] = {
-            "model_name": "all-MiniLM-L6-v2",
-            "version": 1,
+            "model_name": EMBEDDING_MODEL_NAME,
+            "version": EMBEDDING_TEXT_VERSION,
         }
     except Exception as exc:
         LOGGER.warning("Failed to generate embedding for document %s: %s", document.get("id"), exc)
