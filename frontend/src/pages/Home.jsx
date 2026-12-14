@@ -4,6 +4,7 @@ import SearchBar from '../components/ui/SearchBar'
 import FilterDropdown from '../components/ui/FilterDropdown'
 import BBoxPickerMap from '../components/BBoxPickerMap'
 import { usePortals } from '../hooks/usePortals'
+import SourceFilter from '../components/SourceFilter'
 
 const FILTER_CATEGORIES = [
   { id: 'source', label: 'Source' },
@@ -121,25 +122,11 @@ function Home() {
               >
                 {/* Source Filter */}
                 {id === 'source' && (
-                  <div className="grid grid-cols-2 gap-3 min-w-72">
-                    {portalOptions.map((opt) => (
-                      <label key={opt} className="inline-flex items-center gap-2 text-sm cursor-pointer hover:text-amber-600">
-                        <input
-                          type="checkbox"
-                          checked={Array.isArray(stagedFilters.source) && stagedFilters.source.includes(opt)}
-                          onChange={() => {
-                            const arr = Array.isArray(stagedFilters.source) ? [...stagedFilters.source] : []
-                            const idx = arr.indexOf(opt)
-                            if (idx === -1) arr.push(opt)
-                            else arr.splice(idx, 1)
-                            updateStaged('source', arr)
-                          }}
-                          className="h-4 w-4 rounded border-gray-300 text-amber-600 focus:ring-amber-500 cursor-pointer"
-                        />
-                        <span className="text-slate-700">{opt}</span>
-                      </label>
-                    ))}
-                  </div>
+                  <SourceFilter
+                    options={portalOptions}
+                    selected={stagedFilters.source}
+                    onChange={(arr) => updateStaged('source', arr)}
+                  />
                 )}
 
                 {/* Data Type Filter */}
