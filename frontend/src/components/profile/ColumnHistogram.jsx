@@ -6,11 +6,14 @@ import { useEffect, useMemo, useRef, useState } from 'react'
  * (a value range, a date range, a value or a word) and how many sampled rows
  * fall in it.
  *
- * Plot types (atlas-profiler):
- * - histogram_numerical:   [{ bin_start, bin_end, count }]  10 equal bins
- * - histogram_temporal:    [{ date_start, date_end, count }] 10 equal bins (UTC, no "Z")
- * - histogram_categorical: [{ bin, count }]                 top 5 values
- * - histogram_text:        [{ bin, count }]                 top 5 words
+ * Plot types (atlas-profiler 0.1.0; older profiles have 10 plain bins):
+ * - histogram_numerical:   [{ bin_start, bin_end, count }] equal bins over a range that
+ *   leaves out outliers, counted in `below`/`above`; with `discrete: true`, one bar per
+ *   integer value (bin_start = value - 0.5)
+ * - histogram_temporal:    [{ date_start, date_end, count }] calendar bins of `step`
+ *   `unit`s (hour, day, month, year; UTC, no "Z"), with `below`/`above` too
+ * - histogram_categorical: [{ bin, count }]                 most frequent values
+ * - histogram_text:        [{ bin, count }]                 most frequent words
  *
  * Vega is large, so it's loaded on first use (a separate chunk), not with the
  * search page.
@@ -26,7 +29,7 @@ function formatNumber(value) {
   const n = Number(value)
   if (!Number.isFinite(n)) return String(value)
   const abs = Math.abs(n)
-  if (abs !== 0 && (abs >= 1e6 || abs < 0.01)) return n.toExponential(2)
+  if (abs !== 0 && (abs >= 1e12 || abs < 0.01)) return n.toExponential(2)
   return number.format(n)
 }
 
@@ -42,6 +45,45 @@ function formatDate(date, withTime) {
     : date.toLocaleDateString(undefined, { timeZone: 'UTC', dateStyle: 'medium' })
 }
 
+// How precisely to write a date for each calendar unit of a temporal histogram.
+const UNIT_FORMATS = {
+  year: { timeZone: 'UTC', year: 'numeric' },
+  month: { timeZone: 'UTC', year: 'numeric', month: 'short' },
+  day: { timeZone: 'UTC', dateStyle: 'medium' },
+  hour: { timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'short' },
+}
+
+/**
+ * A calendar bin as text at its unit's precision: "Jun 2024" for one month,
+ * "Jun 2024 – Aug 2024" for a quarter, "2020 – 2024" for five years. Bin ends are
+ * exclusive, so the last moment inside the bin is used.
+ */
+function formatAtUnit(date, unit) {
+  return Number.isNaN(date.getTime()) ? '?' : date.toLocaleString(undefined, UNIT_FORMATS[unit])
+}
+
+/** The last moment inside a bin whose end is exclusive. */
+function lastMoment(end) {
+  return new Date(end.getTime() - 1000)
+}
+
+function formatCalendarBin(start, end, unit) {
+  const first = formatAtUnit(start, unit)
+  const last = formatAtUnit(lastMoment(end), unit)
+  return first === last ? first : `${first} – ${last}`
+}
+
+/** "26 below and 42 above this range not shown", or null. */
+function outsideNote(plot, below, above) {
+  const parts = []
+  const b = Number(plot?.below) || 0
+  const a = Number(plot?.above) || 0
+  if (b) parts.push(`${number.format(b)} ${below}`)
+  if (a) parts.push(`${number.format(a)} ${above}`)
+  if (!parts.length) return null
+  return `${parts.join(' and ')} ${b + a === 1 ? 'row' : 'rows'} not shown`
+}
+
 /**
  * The chart's data: `kind` "binned" (equal-width bins, drawn by index, with a
  * `range` label each) or "top" (values/words with counts), or null.
@@ -51,6 +93,17 @@ function chartData(plot) {
   if (!data.length) return null
 
   if (plot.type === 'histogram_numerical') {
+    if (plot.discrete) {
+      // One bar per integer value: bins are [value - 0.5, value + 0.5].
+      const values = data.map((d) => Number(d.bin_start) + 0.5)
+      return {
+        kind: 'binned',
+        rangeTitle: 'Value',
+        rows: data.map((d, i) => ({ i, count: Number(d.count), range: formatNumber(values[i]) })),
+        axis: [formatNumber(values[0]), formatNumber(values[values.length - 1])],
+        note: outsideNote(plot, 'lower', 'higher'),
+      }
+    }
     return {
       kind: 'binned',
       rangeTitle: 'Values',
@@ -60,13 +113,27 @@ function chartData(plot) {
         range: `${formatNumber(d.bin_start)} – ${formatNumber(d.bin_end)}`,
       })),
       axis: [formatNumber(data[0].bin_start), formatNumber(data[data.length - 1].bin_end)],
+      note: outsideNote(plot, 'lower', 'higher'),
     }
   }
 
   if (plot.type === 'histogram_temporal') {
     const starts = data.map((d) => parseUtc(d.date_start))
     const ends = data.map((d) => parseUtc(d.date_end))
-    // Times matter only when the whole range spans a few days.
+    const note = outsideNote(plot, 'earlier', 'later')
+
+    // Calendar bins (atlas-profiler 0.1.0): write each at its unit's precision.
+    if (UNIT_FORMATS[plot.unit]) {
+      return {
+        kind: 'binned',
+        rangeTitle: 'Dates',
+        rows: data.map((d, i) => ({ i, count: Number(d.count), range: formatCalendarBin(starts[i], ends[i], plot.unit) })),
+        axis: [formatAtUnit(starts[0], plot.unit), formatAtUnit(lastMoment(ends[ends.length - 1]), plot.unit)],
+        note,
+      }
+    }
+
+    // Older profiles: 10 equal bins; times matter only when the range spans a few days.
     const span = ends[ends.length - 1] - starts[0]
     const withTime = Number.isFinite(span) && span < 3 * 24 * 3600 * 1000
     return {
@@ -78,6 +145,7 @@ function chartData(plot) {
         range: `${formatDate(starts[i], withTime)} – ${formatDate(ends[i], withTime)}`,
       })),
       axis: [formatDate(starts[0], false), formatDate(ends[ends.length - 1], false)],
+      note,
     }
   }
 
@@ -216,6 +284,11 @@ export default function ColumnHistogram({ plot, width = 160, height = 56 }) {
         <span className="truncate">{chart.axis[0]}</span>
         <span className="truncate text-right">{chart.axis[1]}</span>
       </div>
+      {chart.note && (
+        <p className="mt-0.5 text-[10px] leading-3 text-amber-700" title="Outliers outside the plotted range">
+          {chart.note}
+        </p>
+      )}
     </div>
   )
 }
