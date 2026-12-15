@@ -37,6 +37,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from api.places import lookup_places
+from providers import get_provider
 from storage.opensearch_client import AUCTUS_INDEX_NAME, get_client
 
 router = APIRouter()
@@ -81,14 +82,15 @@ Reply with only a JSON object with these keys:
 - "temporal_start": the first date the data must cover, as YYYY-MM-DD, or null.
 - "temporal_end": the last date the data must cover, as YYYY-MM-DD, or null.
 - "types": kinds of data the query explicitly asks the datasets to contain, from {types}; usually []. Use "spatial" only for words like coordinates, locations, addresses or map; "temporal" only for words like dates, timestamps, over time or time series; "numerical" only for words like numbers, numeric or statistics; "categorical" only for words like categories. Never infer a type from the subject: salaries or counts are not a request for numerical data.
-- "source": portals the query names, from {sources}; [] if none is named. When the query names a portal ("Chicago data portal", "NYC Open Data"), put it here and not in "place".
+- "source": web addresses of the portals the query names, from this list (address, then the portal's name): {sources}; [] if none is named. Only when the query names a portal ("Chicago data portal", "NYC Open Data", "the health portal"); then put it here and not in "place". A city or area alone ("in Chicago") is a place, not a source.
 
-Dates: "since 2020" -> temporal_start 2020-01-01; "before 2015" -> temporal_end 2014-12-31; "in 2019" or "during 2019" -> 2019-01-01 to 2019-12-31; "last year" is relative to today, {today}.
+Dates: "since 2020" -> temporal_start 2020-01-01; "before 2015" -> temporal_end 2014-12-31; "in 2019" or "during 2019" -> 2019-01-01 to 2019-12-31; "last year" -> {last_year}-01-01 to {last_year}-12-31 (today is {today}).
 
 Examples:
 "restaurant inspection results in Queens during 2019" -> {{"topic": "restaurant inspection results", "place": "Queens", "temporal_start": "2019-01-01", "temporal_end": "2019-12-31", "types": [], "source": []}}
 "building permits issued before 2015 with addresses" -> {{"topic": "building permits", "place": null, "temporal_start": null, "temporal_end": "2014-12-31", "types": ["spatial"], "source": []}}
 "city employee salaries from the Chicago data portal" -> {{"topic": "city employee salaries", "place": null, "temporal_start": null, "temporal_end": null, "types": [], "source": ["data.cityofchicago.org"]}}
+"crime reports in Chicago" -> {{"topic": "crime reports", "place": "Chicago", "temporal_start": null, "temporal_end": null, "types": [], "source": []}}
 """
 
 
@@ -121,11 +123,17 @@ def _get_portkey_client():
     return _portkey_client
 
 
-def _messages(query: str, sources: list[str]) -> list[dict[str, str]]:
+def _sources_text(sources: list[tuple[str, str | None]]) -> str:
+    """ "data.cityofnewyork.us" (NYC Open Data), "data.cityofchicago.org", ..."""
+    return ", ".join(f'"{domain}" ({name})' if name else f'"{domain}"' for domain, name in sources)
+
+
+def _messages(query: str, sources: list[tuple[str, str | None]]) -> list[dict[str, str]]:
     system = SYSTEM_PROMPT.format(
         types=json.dumps(list(DATA_TYPES)),
-        sources=json.dumps(sources),
+        sources=_sources_text(sources),
         today=date.today().isoformat(),
+        last_year=date.today().year - 1,
     )
     return [{"role": "system", "content": system}, {"role": "user", "content": query}]
 
@@ -154,7 +162,7 @@ def _call_fallback(messages: list[dict[str, str]]) -> str:
     return response.json()["choices"][0]["message"]["content"]
 
 
-def _call_llm(query: str, sources: list[str]) -> str | None:
+def _call_llm(query: str, sources: list[tuple[str, str | None]]) -> str | None:
     """The LLM's raw answer for `query`: from Portkey, else from the backup.
 
     Returns None when neither is configured; raises the last error when every
@@ -251,6 +259,12 @@ _AREA_KINDS = {
 _CITY_ALIASES = {"nyc": "new york", "new york city": "new york"}
 
 
+def _names_portal(query: str) -> bool:
+    """Whether the query names a data portal ("Chicago data portal", "NYC Open Data")."""
+    text = query.lower()
+    return "portal" in text or "open data" in text or bool(re.search(r"\b[a-z0-9-]+\.(?:gov|org|us|com|net)\b", text))
+
+
 def _has_subject(query: str, place: str | None) -> bool:
     """Whether the query names something to search for besides its filters."""
     place_words = set(_words(place or "").split())
@@ -270,6 +284,10 @@ def _clean(answer: dict[str, Any], query: str, sources: list[str]) -> dict[str, 
 
     named = answer.get("source") if isinstance(answer.get("source"), list) else []
     source = [s for s in sources if s in {str(x).lower() for x in named}]
+    # A source only when the query names a portal: models tend to turn a city
+    # ("crime reports in Chicago") into that city's portal.
+    if source and not _names_portal(query):
+        source = []
 
     start, end = _iso_date(answer.get("temporal_start")), _iso_date(answer.get("temporal_end"))
     if start and end and start > end:
@@ -329,10 +347,15 @@ def _same_place(asked: str, place: dict[str, Any]) -> bool:
 # Sources the query can name: the portals in the index
 # ---------------------------------------------------------------------------
 
-_sources: tuple[float, list[str]] = (0.0, [])
+_sources: tuple[float, list[tuple[str, str]]] = (0.0, [])
+# Portal names by domain: (looked up at, name or None).
+_portal_names: dict[str, tuple[float, str | None]] = {}
+PORTAL_NAME_SECONDS = 24 * 3600
+PORTAL_NAME_RETRY_SECONDS = 600
 
 
-def _known_sources() -> list[str]:
+def _domains_in_index() -> list[tuple[str, str]]:
+    """(domain, provider) of every portal with datasets in the index."""
     global _sources
     fetched_at, sources = _sources
     if sources and time.monotonic() - fetched_at < SOURCES_CACHE_SECONDS:
@@ -340,13 +363,48 @@ def _known_sources() -> list[str]:
     try:
         response = get_client().search(
             index=AUCTUS_INDEX_NAME,
-            body={"size": 0, "aggs": {"domains": {"terms": {"field": "domain", "size": 200}}}},
+            body={
+                "size": 0,
+                "aggs": {
+                    "domains": {
+                        "terms": {"field": "domain", "size": 200},
+                        "aggs": {"provider": {"terms": {"field": "provider", "size": 1}}},
+                    }
+                },
+            },
         )
-        sources = [b["key"] for b in response["aggregations"]["domains"]["buckets"]]
+        sources = [
+            (b["key"], next((p["key"] for p in b["provider"]["buckets"]), "socrata"))
+            for b in response["aggregations"]["domains"]["buckets"]
+        ]
         _sources = (time.monotonic(), sources)
     except Exception as exc:
         logger.warning("Could not list sources for query interpretation: %s", exc)
     return sources
+
+
+async def _portal_name(domain: str, provider_name: str) -> str | None:
+    looked_up = _portal_names.get(domain)
+    if looked_up:
+        at, name = looked_up
+        if time.monotonic() - at < (PORTAL_NAME_SECONDS if name else PORTAL_NAME_RETRY_SECONDS):
+            return name
+    name = None
+    provider = get_provider(provider_name)
+    if provider is not None:
+        try:
+            name = await provider.portal_name(domain, timeout_seconds=5.0)
+        except Exception as exc:
+            logger.info("No portal name for %s: %s", domain, exc)
+    _portal_names[domain] = (time.monotonic(), name)
+    return name
+
+
+async def _known_sources() -> list[tuple[str, str | None]]:
+    """(domain, portal name or None) of the sources a query can name."""
+    domains = await asyncio.to_thread(_domains_in_index)
+    names = await asyncio.gather(*(_portal_name(domain, provider) for domain, provider in domains))
+    return [(domain, name) for (domain, _), name in zip(domains, names)]
 
 
 # ---------------------------------------------------------------------------
@@ -384,7 +442,7 @@ async def interpret(req: InterpretRequest) -> dict[str, Any]:
         _cache.move_to_end(key)
         return cached[1]
 
-    sources = await asyncio.to_thread(_known_sources)
+    sources = await _known_sources()
     try:
         raw = await asyncio.to_thread(_call_llm, query, sources)
     except Exception as exc:
@@ -397,7 +455,7 @@ async def interpret(req: InterpretRequest) -> dict[str, Any]:
         logger.warning("Unreadable query interpretation for %r: %.200s", query, raw)
         return _not_interpreted(query, "unreadable")
 
-    cleaned = _clean(answer, query, sources)
+    cleaned = _clean(answer, query, [domain for domain, _ in sources])
     result = {"interpreted": True, "reason": None, "topic": cleaned["topic"], "filters": cleaned["filters"], "place": None}
 
     if cleaned["place_name"]:
