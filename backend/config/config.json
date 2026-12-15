@@ -13,6 +13,7 @@
   "pipeline_settings": {
     "max_sample_rows": 500,
     "max_sample_bytes": 2100000,
+    "profile_full_dataset": false,
     "http_timeout_seconds": 30.0,
     "development_safeguards": {
       "enabled": true,

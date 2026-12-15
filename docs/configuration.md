@@ -54,7 +54,8 @@ These choose which copy of the catalog is read and written. See
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `ARQ_MAX_JOBS` | `4` | Datasets one worker processes at the same time. Each job profiles a sample and calls the LLM, so raise this only with enough CPU. |
+| `ARQ_MAX_JOBS` | `4` | Datasets one worker processes at the same time. Each job profiles a sample (or the whole dataset with `--full-dataset`) and calls the LLM, so raise this only with enough CPU. |
+| `ARQ_JOB_TIMEOUT` | `3600` | Seconds one dataset may take before the worker gives up on it. Full-dataset profiling of large tables needs much longer than a sample. |
 | `PORTKEY_API_KEY` | unset | NYU Portkey key, used by the worker for AutoDDG and by the backend to understand natural-language queries ([Interpret API](api/interpret.md)). Without it, descriptions are skipped and queries are searched as typed. **Secret:** keep it in `backend/.env` (git-ignored) or a Kubernetes Secret. |
 | `PORTKEY_BASE_URL` | `https://ai-gateway.apps.cloud.rt.nyu.edu/v1/` | Portkey gateway URL |
 | `AUTODDG_MODEL` | `@vertexai/gemini-2.5-flash` | LLM used by AutoDDG |
@@ -90,8 +91,9 @@ it to the backend.
 | `active_providers` | `["socrata", "ckan"]` | [Providers](providers.md) to crawl |
 | `providers.socrata.registry_file` | `socrata.json` | List of Socrata portals, in `backend/config/` |
 | `providers.ckan.domains` | `[]` | CKAN portals to crawl (none yet) |
-| `pipeline_settings.max_sample_rows` | `500` | Rows downloaded per dataset for profiling |
+| `pipeline_settings.max_sample_rows` | `500` | Rows downloaded per dataset for profiling, unless the whole dataset is profiled |
 | `pipeline_settings.max_sample_bytes` | `2100000` | Size cap on each sample |
+| `pipeline_settings.profile_full_dataset` | `false` | Download and profile every row of each dataset instead of a sample. Leave it off: it is much slower, so it should be asked for on purpose, for one run, with `--full-dataset` ([details](installation.md#ingest-real-data)). |
 | `pipeline_settings.http_timeout_seconds` | `30.0` | Timeout for requests to the portals |
 | `pipeline_settings.development_safeguards` | enabled, 3 portals, 4 datasets per portal | Default cap on every ingest run. The stricter of this and the command-line limits applies. Lift it for one run with `--no-safeguards` ([details](installation.md#ingest-real-data)). |
 

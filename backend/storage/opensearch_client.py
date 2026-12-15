@@ -94,6 +94,13 @@ INDEXING_TIME_FIELD_MAPPINGS = {
     "first_indexed_at": {"type": "date", "format": "strict_date_optional_time"},
 }
 
+# How the dataset was profiled: "full" (every row) or "sample" (the first
+# max_sample_rows rows). The ingest reads it to upgrade sampled profiles when
+# run with --full-dataset.
+PROFILE_MODE_FIELD_MAPPINGS = {
+    "profile_mode": {"type": "keyword"},
+}
+
 # The single source of truth for the auctus_catalog_master index mapping.
 # Every index-creation path (init_db here, storage/initialize_os.py) MUST use
 # this dict rather than keeping its own copy: the codebase used to carry two
@@ -144,6 +151,7 @@ DATASETS_MAPPING = {
             "landing_page_url": {"type": "keyword", "index": False},
             **SIZE_FIELD_MAPPINGS,
             **INDEXING_TIME_FIELD_MAPPINGS,
+            **PROFILE_MODE_FIELD_MAPPINGS,
             "socrata_updated_at": {
                 "type": "date",
                 "format": "strict_date_optional_time||yyyy-MM-dd",
@@ -382,11 +390,11 @@ def init_db():
             try:
                 client.indices.put_mapping(
                     index=AUCTUS_INDEX_NAME,
-                    body={"properties": INDEXING_TIME_FIELD_MAPPINGS},
+                    body={"properties": {**INDEXING_TIME_FIELD_MAPPINGS, **PROFILE_MODE_FIELD_MAPPINGS}},
                 )
             except Exception as exc:
                 logger.warning(
-                    "Could not add the indexed_at/first_indexed_at fields to the %s mapping: %s",
+                    "Could not add the indexed_at/first_indexed_at/profile_mode fields to the %s mapping: %s",
                     AUCTUS_INDEX_NAME,
                     exc,
                 )

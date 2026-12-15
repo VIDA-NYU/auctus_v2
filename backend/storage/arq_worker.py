@@ -157,8 +157,9 @@ _COLUMN_CORE_FIELDS = ("name", "structural_type", "semantic_types")
 _COLUMN_STAT_FIELDS = ("num_distinct_values", "mean", "std", "min", "max")
 
 
-# The sample is the dataset's first rows, so its values can be unrepresentative
-# (e.g. all from one year).
+# In sample mode (the default; see profile_mode) the profile comes from the
+# dataset's first rows, so its values can be unrepresentative (e.g. all from one
+# year). A full profile (profile_mode "full") covers every row and gets no note.
 _SAMPLE_NOTE = (
     "Column types, statistics and example values come from a small sample of its rows: "
     "do not present their ranges, such as years or dates, as the coverage of the whole dataset."
@@ -198,7 +199,7 @@ def build_profile_text(record: dict[str, Any]) -> str:
             "The dataset's total number of rows is unknown. Do not state a number of rows. "
             + _SAMPLE_NOTE
         )
-    elif pm.get("nb_rows") is not None and pm["nb_rows"] < row_count:
+    elif record.get("profile_mode") != "full" and pm.get("nb_rows") is not None and pm["nb_rows"] < row_count:
         profile["note"] = (
             "nb_rows is the size of the whole dataset. " + _SAMPLE_NOTE
         )
@@ -406,6 +407,9 @@ async def process_dataset_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]
     max_sample_bytes = int(dataset_meta.get("max_sample_bytes") or pipeline_settings.get("max_sample_bytes", 2_100_000))
     http_timeout_seconds = float(dataset_meta.get("http_timeout_seconds") or pipeline_settings.get("http_timeout_seconds", 30.0))
     socrata_updated_at = dataset_meta.get("socrata_updated_at")
+    # "full": download and profile every row; anything else: the sample. Set by
+    # the ingest (--full-dataset / profile_full_dataset), sample by default.
+    full_dataset = dataset_meta.get("profile_mode") == "full"
 
     os_client = ctx.get("os_client") or get_client()
     storage_client = ctx.get("storage_client") or get_storage_client()
@@ -428,6 +432,7 @@ async def process_dataset_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]
                 max_sample_bytes=max_sample_bytes,
                 http_timeout_seconds=http_timeout_seconds,
                 spatial_label=spatial_label,
+                full_dataset=full_dataset,
             )
         except SourceUnavailableError as exc:
             job_try = int(ctx.get("job_try") or 1)
@@ -516,3 +521,7 @@ class WorkerSettings:
     # small CPU allocation and causes HTTP/Redis connect timeouts. Scale out by
     # running more worker replicas instead of raising this.
     max_jobs = int(os.getenv("ARQ_MAX_JOBS", "4"))
+    # Seconds one dataset may take (arq default: 300). Profiling the full
+    # dataset (--full-dataset) downloads whole files, which takes much longer
+    # for large tables than a sample.
+    job_timeout = int(os.getenv("ARQ_JOB_TIMEOUT", "3600"))
