@@ -52,6 +52,29 @@ class SocrataProvider(Provider):
         except (TypeError, ValueError):
             return None
 
+    async def portal_name(self, domain: str, timeout_seconds: float = 10.0) -> str | None:
+        # The site's title from its theme settings, e.g. "NYC Open Data" or
+        # "City of Chicago | Data Portal"; the organization's name otherwise.
+        import httpx
+
+        async with httpx.AsyncClient(timeout=timeout_seconds, follow_redirects=True) as client:
+            response = await client.get(
+                f"{portal_base_url(domain)}/api/configurations.json",
+                params={"type": "site_theme", "defaultOnly": "true", "merge": "true"},
+            )
+            response.raise_for_status()
+            configs = response.json()
+        if not isinstance(configs, list) or not configs or not isinstance(configs[0], dict):
+            return None
+        properties = {
+            p.get("name"): p.get("value") for p in configs[0].get("properties") or [] if isinstance(p, dict)
+        }
+        for key in ("strings.site_title", "strings.company"):
+            value = properties.get(key)
+            if isinstance(value, str) and value.strip():
+                return " ".join(value.split())[:100]
+        return None
+
 
 def export_csv_url(base_url: str, dataset_id: str) -> str:
     """Full CSV export of a Socrata dataset."""

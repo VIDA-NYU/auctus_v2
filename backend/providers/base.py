@@ -43,3 +43,12 @@ class Provider:
         treat that as unknown.
         """
         return None
+
+    async def portal_name(self, domain: str, timeout_seconds: float = 10.0) -> str | None:
+        """The portal's own name, e.g. "NYC Open Data", or None if unknown.
+
+        Used to tell the LLM that understands search queries which portal is
+        which ("NYC Open Data" -> data.cityofnewyork.us). May raise on network
+        errors; callers treat that as unknown.
+        """
+        return None

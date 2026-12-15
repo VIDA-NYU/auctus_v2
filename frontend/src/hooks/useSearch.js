@@ -7,10 +7,11 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
  * Hook to search datasets from the FastAPI backend.
  * @param {string} query - The search query
  * @param {object} filters - Optional filter object
+ * @param {boolean} enabled - false to hold the search (e.g. while the query is being interpreted)
  * @returns {object} { results, loading, error, totalResults, suggestion }
  *   `suggestion`: a corrected spelling of the query when nothing was found, or null.
  */
-export function useSearch(query, filters = {}) {
+export function useSearch(query, filters = {}, enabled = true) {
   const [results, setResults] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
@@ -18,6 +19,8 @@ export function useSearch(query, filters = {}) {
   const [suggestion, setSuggestion] = useState(null)
 
   useEffect(() => {
+    if (!enabled) return
+
     // Allow search if query is present OR if filters are set
     const hasQuery = query && query.trim() !== ''
     const hasSources = Array.isArray(filters.source) && filters.source.length > 0
@@ -71,7 +74,7 @@ export function useSearch(query, filters = {}) {
     }
 
     performSearch()
-  }, [query, filters])
+  }, [query, filters, enabled])
 
   return { results, loading, error, totalResults, suggestion }
 }
