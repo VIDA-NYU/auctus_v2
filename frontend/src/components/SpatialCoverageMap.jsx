@@ -7,17 +7,19 @@ const COLOR = '#64518c'
 
 /**
  * Map of where a dataset's data is, from the profiler's spatial coverage:
- * shaded cells show how many sampled rows fall in each area, and outlined
- * boxes show the main clusters.
+ * shaded cells show how many rows fall in each area (all rows for a
+ * full-dataset profile, else the sampled ones), and outlined boxes show the
+ * main clusters.
  */
 export default function SpatialCoverageMap({ profile }) {
+  const full = profile?.profile_mode === 'full'
   const coverages = useMemo(() => coverageFromProfile(profile), [profile])
   const [selected, setSelected] = useState(0)
 
   if (coverages.length === 0) {
     return (
       <p className="mt-2 text-sm text-slate-500">
-        No location columns were found in this dataset&apos;s sample.
+        No location columns were found in this dataset{full ? '' : <>&apos;s sample</>}.
       </p>
     )
   }
@@ -80,7 +82,7 @@ export default function SpatialCoverageMap({ profile }) {
 
       <p className="text-xs text-slate-500">
         {coverage.columns.length > 0 && <>From {coverage.columns.join(', ')}. </>}
-        Shaded areas show where the {coverage.rows.toLocaleString()} sampled rows are (darker = more rows);
+        Shaded areas show where the {coverage.rows.toLocaleString()} {full ? 'rows' : 'sampled rows'} are (darker = more rows);
         dashed boxes outline the main clusters.
       </p>
     </div>
