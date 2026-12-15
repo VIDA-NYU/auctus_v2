@@ -18,6 +18,7 @@ from api.search import router as search_router
 from api.datasets import router as datasets_router
 from api.places import router as places_router
 from api.interpret import router as interpret_router
+from api.statistics import router as statistics_router
 from app.api.endpoints.portals import router as portals_router
 
 # Configure logging
@@ -53,6 +54,7 @@ app.include_router(datasets_router)
 app.include_router(places_router)
 app.include_router(interpret_router)
 app.include_router(portals_router)
+app.include_router(statistics_router)
 
 # --- CORS Configuration ---
 # Origins allowed to call the API from a browser. Configurable for production via

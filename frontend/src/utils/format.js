@@ -64,3 +64,26 @@ export function datasetUpdated(dataset) {
   }
   return null
 }
+
+/** How long ago an ISO timestamp was, e.g. "3 months ago", "just now", or null. */
+export function timeAgo(iso, now = Date.now()) {
+  const time = new Date(iso).getTime()
+  if (!iso || Number.isNaN(time)) return null
+  const seconds = Math.round((now - time) / 1000)
+  if (seconds < 45) return 'just now'
+  const units = [
+    ['year', 365 * 24 * 3600],
+    ['month', 30 * 24 * 3600],
+    ['week', 7 * 24 * 3600],
+    ['day', 24 * 3600],
+    ['hour', 3600],
+    ['minute', 60],
+  ]
+  for (const [unit, size] of units) {
+    if (seconds >= size) {
+      const n = Math.round(seconds / size)
+      return `${n} ${unit}${n === 1 ? '' : 's'} ago`
+    }
+  }
+  return '1 minute ago'
+}

@@ -361,6 +361,24 @@ async def startup(ctx: dict[str, Any]) -> None:
     ctx["autoddg"] = get_autoddg()
 
 
+def apply_indexing_times(record: dict[str, Any], os_client: Any, dataset_id: str) -> None:
+    """Set when Auctus indexed the dataset: now for `indexed_at`, and the
+    existing document's `first_indexed_at` (or now, for a new dataset)."""
+    now = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    first_indexed_at = None
+    try:
+        existing = os_client.get(
+            index=AUCTUS_INDEX_NAME,
+            id=dataset_id,
+            _source_includes="first_indexed_at,indexed_at",
+        ).get("_source") or {}
+        first_indexed_at = existing.get("first_indexed_at") or existing.get("indexed_at")
+    except Exception:
+        pass  # not indexed yet (404) or lookup failed: treat as new
+    record["indexed_at"] = now
+    record["first_indexed_at"] = first_indexed_at or now
+
+
 async def process_dataset_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]) -> str:
     """Run the heavy ingestion workflow for one Socrata dataset."""
     dataset_id = dataset_meta.get("dataset_id") or dataset_meta.get("id")
@@ -452,6 +470,8 @@ async def process_dataset_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]
         full_metadata_record = await asyncio.to_thread(
             attach_autoddg_description, full_metadata_record
         )
+
+        apply_indexing_times(full_metadata_record, os_client, routing_key)
 
         LOGGER.info("Uploading full profile to MinIO for dataset %s", routing_key)
         upload_heavy_profile(storage_client, routing_key, full_metadata_record)

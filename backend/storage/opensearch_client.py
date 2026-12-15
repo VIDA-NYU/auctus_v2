@@ -85,6 +85,15 @@ SIZE_FIELD_MAPPINGS = {
     "size_estimated": {"type": "boolean"},
 }
 
+# When Auctus indexed the dataset: `first_indexed_at` when it first entered the
+# index, `indexed_at` the last time it was profiled and indexed (the ingest skips
+# datasets unchanged at the source, so a later `indexed_at` means an update).
+# Set by the worker (see apply_indexing_times); shown on the statistics page.
+INDEXING_TIME_FIELD_MAPPINGS = {
+    "indexed_at": {"type": "date", "format": "strict_date_optional_time"},
+    "first_indexed_at": {"type": "date", "format": "strict_date_optional_time"},
+}
+
 # The single source of truth for the auctus_catalog_master index mapping.
 # Every index-creation path (init_db here, storage/initialize_os.py) MUST use
 # this dict rather than keeping its own copy: the codebase used to carry two
@@ -134,6 +143,7 @@ DATASETS_MAPPING = {
             # The dataset's page on its portal (see providers/).
             "landing_page_url": {"type": "keyword", "index": False},
             **SIZE_FIELD_MAPPINGS,
+            **INDEXING_TIME_FIELD_MAPPINGS,
             "socrata_updated_at": {
                 "type": "date",
                 "format": "strict_date_optional_time||yyyy-MM-dd",
@@ -366,6 +376,17 @@ def init_db():
             except Exception as exc:
                 logger.warning(
                     "Could not add the category/tags fields to the %s mapping: %s",
+                    AUCTUS_INDEX_NAME,
+                    exc,
+                )
+            try:
+                client.indices.put_mapping(
+                    index=AUCTUS_INDEX_NAME,
+                    body={"properties": INDEXING_TIME_FIELD_MAPPINGS},
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Could not add the indexed_at/first_indexed_at fields to the %s mapping: %s",
                     AUCTUS_INDEX_NAME,
                     exc,
                 )

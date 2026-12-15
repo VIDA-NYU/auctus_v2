@@ -5,6 +5,7 @@ import FilterDropdown from '../components/ui/FilterDropdown'
 import BBoxPickerMap from '../components/BBoxPickerMap'
 import { usePortals } from '../hooks/usePortals'
 import SourceFilter from '../components/SourceFilter'
+import HeaderMenu, { CORNER_CLASSES } from '../components/ui/HeaderMenu'
 
 const FILTER_CATEGORIES = [
   { id: 'source', label: 'Source' },
@@ -81,7 +82,10 @@ function Home() {
   }
 
   return (
-    <main className="min-h-screen bg-slate-50 px-6 py-10 text-slate-800">
+    <main className="relative min-h-screen bg-slate-50 px-6 py-10 text-slate-800">
+      <div className={CORNER_CLASSES}>
+        <HeaderMenu />
+      </div>
       <div className="mx-auto flex w-full max-w-5xl flex-col items-center gap-8 pt-20 sm:pt-24 pb-24">
         {/* Header Section */}
         <section className="flex w-full flex-col items-center text-center">
