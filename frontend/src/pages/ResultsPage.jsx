@@ -10,6 +10,7 @@ import BBoxPickerMap from '../components/BBoxPickerMap'
 import DatasetResults from '../components/DatasetResults'
 import SourceFilter from '../components/SourceFilter'
 import QueryInterpretation from '../components/QueryInterpretation'
+import HeaderMenu, { CORNER_CLASSES } from '../components/ui/HeaderMenu'
 import {
   carryInterpretation,
   needsInterpretation,
@@ -174,7 +175,11 @@ function ResultsPage() {
   return (
     <main className="flex h-screen flex-col overflow-hidden bg-white">
       <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur shadow-sm">
-        <div className="max-w-6xl mx-auto px-6 py-4">
+        <div className={CORNER_CLASSES}>
+          <HeaderMenu />
+        </div>
+        {/* Right padding keeps the search bar clear of the menu until the screen is wide enough. */}
+        <div className="max-w-6xl mx-auto py-4 pl-6 pr-20 2xl:pr-6">
           <SearchBar
             value={editKeywords}
             onChange={(e) => setEditKeywords(e.target.value)}
