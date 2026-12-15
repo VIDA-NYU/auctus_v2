@@ -42,6 +42,7 @@ nav:
       - Datasets API: api/datasets.md
       - Places API: api/places.md
       - Interpret API: api/interpret.md
+      - Statistics API: api/statistics.md
       - Profiler Metadata Fields: profiler-metadata.md
 
 extra_css:

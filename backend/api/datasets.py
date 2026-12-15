@@ -11,7 +11,9 @@ try:
 except Exception:  # pragma: no cover - keep route importable even when minio is missing
     S3Error = Exception
 
+from api.search import SOURCE_EXCLUDES, _clean_result
 from storage.minio_client import PROFILE_BUCKET_NAME, get_heavy_profile_object, get_storage_client
+from storage.opensearch_client import AUCTUS_INDEX_NAME, get_client
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -47,6 +49,22 @@ def _resolve_profile_object_name(client, dataset_id: str) -> str:
             return obj.object_name
 
     return exact_name
+
+
+@router.get("/api/v1/datasets/{dataset_id}")
+async def get_dataset(dataset_id: str):
+    """One dataset by its ID, with the same fields as a search result. Backs the
+    frontend's dataset page (/dataset/<id>), a stable link to a dataset."""
+    try:
+        response = get_client().get(index=AUCTUS_INDEX_NAME, id=dataset_id, _source_excludes=SOURCE_EXCLUDES)
+    except Exception as exc:
+        if getattr(exc, "status_code", None) == 404:
+            raise HTTPException(status_code=404, detail=f"Dataset {dataset_id} not found")
+        logger.warning("Dataset lookup failed for %s: %s", dataset_id, exc)
+        raise HTTPException(status_code=503, detail="The catalog index is not available")
+    if not response.get("found"):
+        raise HTTPException(status_code=404, detail=f"Dataset {dataset_id} not found")
+    return _clean_result(response.get("_source") or {})
 
 
 @router.get("/api/datasets/{dataset_id}/profile")
