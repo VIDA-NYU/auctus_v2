@@ -227,10 +227,12 @@ async def stream_csv_sample(
     rewrite_header: Callable[[bytes], bytes] | None = None,
 ) -> SampleStats:
     """Stream the CSV endpoint into a temp file: a bounded sample, or with
-    ``full=True`` the whole response (no row or byte cap). ``rewrite_header``
-    is applied to the first line (e.g. field_name_header)."""
+    ``full=True`` the whole response (no row cap; ``max_bytes`` caps it only
+    if given). ``rewrite_header`` is applied to the first line (e.g.
+    field_name_header)."""
     if full:
-        max_rows = max_bytes = math.inf
+        max_rows = math.inf
+        max_bytes = max_bytes if max_bytes is not None else math.inf
     if max_rows is None:
         max_rows = DEFAULT_MAX_SAMPLE_ROWS
     if max_bytes is None:
@@ -489,12 +491,15 @@ async def build_validation_record(
     http_timeout_seconds: float | None = None,
     spatial_label: str | None = None,
     full_dataset: bool = False,
+    max_full_bytes: int | None = None,
 ) -> dict[str, Any]:
     """Run the full workflow for a specific Socrata dataset and return a catalog-shaped JSON record.
 
     By default only a sample is downloaded and profiled (``max_sample_rows`` /
     ``max_sample_bytes``). With ``full_dataset`` the whole dataset is downloaded
-    and profiled (see ``profile_mode`` in the record). Coverage, types and
+    and profiled (see ``profile_mode`` in the record); with ``max_full_bytes``
+    a download past that size is stopped and the dataset is left out
+    (SourceUnavailableError), never profiled from part of the file. Coverage, types and
     statistics all come from atlas-profiler.
 
     Configuration for portals and pipeline limits is read from `backend/config/config.json`.
@@ -532,9 +537,19 @@ async def build_validation_record(
         sample_stats = await _with_http_retries(
             f"{'Full download' if full_dataset else 'Sample download'} for {dataset_id}",
             lambda: stream_csv_sample(
-                client, csv_url, max_rows=max_rows, max_bytes=max_bytes,
+                client, csv_url, max_rows=max_rows,
+                max_bytes=max_full_bytes if full_dataset else max_bytes,
                 full=full_dataset, rewrite_header=rewrite_header,
             ),
+        )
+    if full_dataset and sample_stats.truncated_by_bytes:
+        # The size estimate was too low. A profile of part of the file would
+        # be wrong, so leave the dataset for a run without --max-size-gb.
+        sample_stats.sample_path.unlink(missing_ok=True)
+        raise SourceUnavailableError(
+            f"Dataset {dataset_id} is larger than the --max-size-gb cap "
+            f"({max_full_bytes / 1e9:.2f} GB); left out of this run",
+            transient=False,
         )
     LOGGER.info(
         "Downloaded %s of dataset %s (%s, %d lines)",

@@ -32,6 +32,7 @@ nothing, so a new provider can start with links only and grow.
 | `landing_page_url(domain, dataset_id)` | The dataset's page on its portal, for people to open |
 | `download_url(domain, dataset_id)` | A URL that downloads the full dataset |
 | `row_count(domain, dataset_id)` | Number of rows in the full dataset, used to show its [size](#dataset-size) |
+| `estimated_size_bytes(domain, dataset_id)` | Rough size of the full download, used by full-dataset runs to queue the smallest first and by `--max-size-gb`. Socrata: rows × columns × 14 bytes. |
 
 For Socrata:
 

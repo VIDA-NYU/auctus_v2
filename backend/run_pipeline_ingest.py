@@ -245,6 +245,7 @@ def build_dataset_meta(
 	http_timeout_seconds: float,
 	socrata_updated_at: str | None,
 	profile_mode: str = "sample",
+	max_full_bytes: int | None = None,
 ) -> dict[str, Any]:
 	"""Build the payload handed to the ARQ worker.
 
@@ -262,6 +263,8 @@ def build_dataset_meta(
 		"http_timeout_seconds": http_timeout_seconds,
 		"socrata_updated_at": socrata_updated_at,
 		"profile_mode": profile_mode,
+		# Full mode with --max-size-gb: the worker stops a download past this.
+		"max_full_bytes": max_full_bytes,
 	}
 
 
@@ -300,6 +303,16 @@ def _positive_int(value: str) -> int:
 	return number
 
 
+def _positive_float(value: str) -> float:
+	try:
+		number = float(value)
+	except ValueError:
+		raise argparse.ArgumentTypeError(f"must be a number, got {value!r}")
+	if not number > 0:
+		raise argparse.ArgumentTypeError(f"must be greater than 0, got {number}")
+	return number
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 	parser = argparse.ArgumentParser(
 		description="Discover datasets on the configured portals and queue them for the ARQ worker.",
@@ -327,6 +340,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 		"(max_sample_rows). Off by default: it is much slower and has to be asked for. "
 		"Datasets already indexed from a sample are profiled again in full even if "
 		"unchanged at the source.",
+	)
+	parser.add_argument(
+		"--max-size-gb",
+		type=_positive_float,
+		default=None,
+		metavar="GB",
+		help="with --full-dataset: leave out datasets estimated above GB gigabytes (rows x columns "
+		"x ~14 bytes), and stop any download that passes GB. A later run without it adds them. "
+		"Full runs always queue the smallest datasets first.",
 	)
 	parser.add_argument(
 		"--no-safeguards",
@@ -380,6 +402,60 @@ def resolve_ingest_limits(
 	return per_portal, portals, f"{_plural(per_portal, 'dataset')} per portal, {portals_text} ({reason})"
 
 
+# Size estimates run in parallel: counting the rows of a multi-million-row
+# table takes Socrata up to a minute.
+SIZE_ESTIMATE_CONCURRENCY = 16
+
+
+async def order_by_estimated_size(
+	provider_type: str,
+	domain_url: str,
+	dataset_ids: list[str],
+	max_bytes: int | None,
+	http_timeout_seconds: float,
+) -> tuple[list[str], dict[str, int | None]]:
+	"""Estimate each dataset's size; return the IDs smallest first, and the estimates.
+
+	With ``max_bytes``, datasets estimated above it, or whose size is unknown,
+	are left out (logged), for a later run without the cap. Without it,
+	unknown sizes go last.
+	"""
+	provider = get_provider(provider_type)
+	semaphore = asyncio.Semaphore(SIZE_ESTIMATE_CONCURRENCY)
+
+	async def estimate(dataset_id: str) -> int | None:
+		async with semaphore:
+			try:
+				return await provider.estimated_size_bytes(domain_url, dataset_id, http_timeout_seconds)
+			except Exception as exc:
+				LOGGER.warning("Could not estimate the size of %s: %s", dataset_id, exc)
+				return None
+
+	LOGGER.info("Estimating the size of %d datasets to queue the smallest first...", len(dataset_ids))
+	sizes = dict(zip(dataset_ids, await asyncio.gather(*(estimate(i) for i in dataset_ids))))
+
+	kept = []
+	for dataset_id in dataset_ids:
+		size = sizes[dataset_id]
+		if max_bytes is not None and size is None:
+			LOGGER.info("Leaving out %s for this run: its size is unknown (--max-size-gb).", dataset_id)
+		elif max_bytes is not None and size > max_bytes:
+			LOGGER.info(
+				"Leaving out %s for this run: estimated %.2f GB, above --max-size-gb %.2f GB.",
+				dataset_id, size / 1e9, max_bytes / 1e9,
+			)
+		else:
+			kept.append(dataset_id)
+	kept.sort(key=lambda i: (sizes[i] is None, sizes[i] or 0))
+	left_out = len(dataset_ids) - len(kept)
+	if left_out:
+		LOGGER.info(
+			"%d of %d datasets left out by --max-size-gb; a run without it adds them.",
+			left_out, len(dataset_ids),
+		)
+	return kept, sizes
+
+
 async def main(argv: list[str] | None = None) -> None:
 	"""Discover datasets by provider/domain, dedupe by timestamp, and enqueue heavy jobs to ARQ."""
 	args = parse_args(argv)
@@ -427,6 +503,14 @@ async def main(argv: list[str] | None = None) -> None:
 	else:
 		LOGGER.info("Profile mode: sample (up to %d rows per dataset; --full-dataset profiles every row)", max_sample_rows)
 
+	max_full_bytes = None
+	if args.max_size_gb is not None:
+		if profile_mode != "full":
+			LOGGER.error("--max-size-gb only applies to full-dataset runs (--full-dataset). Nothing queued.")
+			sys.exit(2)
+		max_full_bytes = int(args.max_size_gb * 1e9)
+		LOGGER.info("Size cap: datasets estimated above %.2f GB are left out for a later run", args.max_size_gb)
+
 	redis_host = os.getenv("REDIS_HOST", "localhost")
 	redis_port = int(os.getenv("REDIS_PORT", "6379"))
 	redis_pool = await create_pool(RedisSettings(host=redis_host, port=redis_port))
@@ -470,6 +554,14 @@ async def main(argv: list[str] | None = None) -> None:
 				if not dataset_ids:
 					continue
 
+				estimated_sizes: dict[str, int | None] = {}
+				if profile_mode == "full":
+					dataset_ids, estimated_sizes = await order_by_estimated_size(
+						provider_key, domain_url, dataset_ids, max_full_bytes, http_timeout_seconds,
+					)
+					if not dataset_ids:
+						continue
+
 				base_url = str(provider_cfg.get("base_url", f"https://{domain_url}"))
 				spatial_label = str(provider_cfg.get("label", domain_url))
 
@@ -481,13 +573,15 @@ async def main(argv: list[str] | None = None) -> None:
 				)
 
 				for index, dataset_id in enumerate(dataset_ids, start=1):
+					estimate = estimated_sizes.get(dataset_id)
 					LOGGER.info(
-						"Processing dataset %d of %d (provider=%s, domain=%s, id=%s)...",
+						"Processing dataset %d of %d (provider=%s, domain=%s, id=%s%s)...",
 						index,
 						len(dataset_ids),
 						provider_key,
 						domain_url,
 						dataset_id,
+						f", estimated {estimate / 1e6:,.1f} MB" if estimate is not None else "",
 					)
 
 					socrata_updated_at = None
@@ -554,6 +648,7 @@ async def main(argv: list[str] | None = None) -> None:
 						http_timeout_seconds=http_timeout_seconds,
 						socrata_updated_at=socrata_updated_at,
 						profile_mode=profile_mode,
+						max_full_bytes=max_full_bytes,
 					)
 
 					await redis_pool.enqueue_job("process_dataset_task", dataset_meta)

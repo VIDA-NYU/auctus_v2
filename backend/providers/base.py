@@ -44,6 +44,15 @@ class Provider:
         """
         return None
 
+    async def estimated_size_bytes(self, domain: str, dataset_id: str, timeout_seconds: float = 30.0) -> int | None:
+        """Rough size of the full dataset's CSV download, or None if unknown.
+
+        Used to queue the smallest datasets first and to leave out datasets
+        above ``--max-size-gb``. May raise on network errors; callers treat
+        that as unknown.
+        """
+        return None
+
     async def portal_name(self, domain: str, timeout_seconds: float = 10.0) -> str | None:
         """The portal's own name, e.g. "NYC Open Data", or None if unknown.
 
