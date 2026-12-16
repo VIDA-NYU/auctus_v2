@@ -132,15 +132,16 @@ them for the worker, which samples, profiles and describes each one (see
 [Architecture](architecture.md#the-end-to-end-data-lifecycle)). From `backend/`:
 
 ```bash
-python3 run_pipeline_ingest.py [LIMIT] [--max-portals N] [--no-safeguards] [--full-dataset]
+python3 run_pipeline_ingest.py [LIMIT] [--max-portals N] [--no-safeguards] [--full-dataset [--max-size-gb GB]]
 ```
 
 | Option | Meaning |
 |---|---|
-| `LIMIT` | Maximum datasets **per portal** (default 10) |
+| `LIMIT` | Maximum datasets **per portal** (default 10). Only tables count: maps, files and links are left out. |
 | `--max-portals N` | Crawl only the first N portals in `backend/config/socrata.json` (NYC Open Data is first) |
 | `--no-safeguards` | Ignore `development_safeguards` for this run (see below) |
 | `--full-dataset` | Download and profile **every row** of each dataset instead of a sample (see below) |
+| `--max-size-gb GB` | With `--full-dataset`: leave out datasets larger than GB for this run (see below) |
 
 `backend/config/config.json` has `development_safeguards` **enabled** by
 default. It caps every run at 3 portals and 4 datasets per portal, so nobody
@@ -189,6 +190,27 @@ python3 run_pipeline_ingest.py 100 --max-portals 1 --no-safeguards --full-datase
   its temporary folder for each dataset it processes at once.
 - Run long full ingests where the network stays up (e.g. on HSRN, not on a
   laptop that may sleep): a dropped connection restarts that dataset's download.
+- A full run queues the **smallest datasets first**, so as many as possible are
+  indexed early. The driver estimates each dataset's size before queuing it:
+  rows x columns x 14 bytes, which errs on the large side.
+
+#### Small datasets first, big ones later
+
+`--max-size-gb` leaves out the datasets estimated above a size, so one run can
+index most of a portal quickly and a later run adds the big ones, all profiled
+in full:
+
+```bash
+# 1. Every NYC table estimated under 1 GB (about 95% of ~2,400)
+python3 run_pipeline_ingest.py 3000 --max-portals 1 --no-safeguards --full-dataset --max-size-gb 1
+# 2. Later: the rest. Datasets indexed in step 1 are unchanged and skipped.
+python3 run_pipeline_ingest.py 3000 --max-portals 1 --no-safeguards --full-dataset
+```
+
+- The log lists each dataset left out, with its estimate. Datasets whose size
+  can't be estimated are left out too.
+- If an estimate is too low, the worker stops the download when it passes the
+  cap, and leaves the dataset out rather than profile part of it.
 
 The driver only queues work. Follow the worker's progress with:
 

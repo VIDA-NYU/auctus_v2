@@ -4,6 +4,11 @@ from __future__ import annotations
 
 from providers.base import Provider
 
+# Bytes per cell of a Socrata CSV export, for estimated_size_bytes. Measured on
+# eight NYC tables profiled in full: 7-14 bytes per cell. The upper end is used,
+# so an estimate errs on the large side.
+CSV_BYTES_PER_CELL = 14
+
 
 def portal_base_url(domain: str) -> str:
     return f"https://{domain.strip().strip('/')}"
@@ -51,6 +56,30 @@ class SocrataProvider(Provider):
             return int(value)
         except (TypeError, ValueError):
             return None
+
+    async def estimated_size_bytes(self, domain: str, dataset_id: str, timeout_seconds: float = 30.0) -> int | None:
+        # Socrata publishes no file size, and its export has no Content-Length:
+        # estimate rows x columns x CSV_BYTES_PER_CELL. Columns starting with ":"
+        # are Socrata's own and not in the export.
+        import httpx
+
+        from http_retry import with_http_retries
+
+        async def request():
+            async with httpx.AsyncClient(timeout=timeout_seconds, follow_redirects=True) as client:
+                response = await client.get(f"{portal_base_url(domain)}/api/views/{dataset_id}.json")
+                response.raise_for_status()
+                return response.json()
+
+        view = await with_http_retries(f"Metadata of {dataset_id}", request)
+        columns = [
+            c for c in (view.get("columns") or [])
+            if isinstance(c, dict) and not str(c.get("fieldName", "")).startswith(":")
+        ]
+        rows = await self.row_count(domain, dataset_id, timeout_seconds)
+        if rows is None or not columns:
+            return None
+        return rows * len(columns) * CSV_BYTES_PER_CELL
 
     async def portal_name(self, domain: str, timeout_seconds: float = 10.0) -> str | None:
         # The site's title from its theme settings, e.g. "NYC Open Data" or

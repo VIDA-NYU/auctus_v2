@@ -18,6 +18,10 @@ import httpx
 LOGGER = logging.getLogger(__name__)
 
 HTTP_TIMEOUT = httpx.Timeout(30.0, connect=15.0)
+CATALOG_URL = "https://api.us.socrata.com/api/catalog/v1"
+# Catalog entries per request. NYC Open Data has ~2,400 tables, so LIMIT=3000
+# takes a few pages.
+CATALOG_PAGE_SIZE = 1000
 FOUR_BY_FOUR_RE = re.compile(r"^[a-z0-9]{4}-[a-z0-9]{4}$", re.IGNORECASE)
 
 
@@ -91,38 +95,50 @@ async def discover_socrata_datasets(
     limit: int = 10,
     offset: int = 0,
 ) -> list[str]:
-    """Discover public tabular Socrata datasets and return unique 4x4 identifiers."""
+    """Discover public tabular Socrata datasets and return up to ``limit`` unique 4x4 identifiers.
+
+    Asks the catalog for tables only (``only=dataset``), so maps, files and
+    links don't count against ``limit``, and pages through it so that
+    ``limit`` can cover a whole portal.
+    """
     _configure_logging()
     domain = domain or _load_active_portal_domain()
 
-    catalog_url = (
-        "https://api.us.socrata.com/api/catalog/v1"
-        f"?domains={domain}&search_context={domain}&limit={limit}&offset={offset}"
-    )
-
-    try:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
-            response = await client.get(catalog_url)
-            response.raise_for_status()
-            payload = response.json()
-    except (httpx.TimeoutException, httpx.HTTPError, ValueError) as exc:
-        LOGGER.error("Failed to discover Socrata datasets from %s: %s", domain, exc)
-        return []
-
-    results = payload.get("results") or payload.get("data") or []
     dataset_ids: list[str] = []
     seen: set[str] = set()
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        while len(dataset_ids) < limit:
+            params = {
+                "domains": domain,
+                "search_context": domain,
+                "only": "dataset",
+                "limit": min(CATALOG_PAGE_SIZE, limit - len(dataset_ids)),
+                "offset": offset,
+            }
+            try:
+                response = await client.get(CATALOG_URL, params=params)
+                response.raise_for_status()
+                payload = response.json()
+            except (httpx.TimeoutException, httpx.HTTPError, ValueError) as exc:
+                LOGGER.error("Failed to discover Socrata datasets from %s (offset %d): %s", domain, offset, exc)
+                break
 
-    for asset in results:
-        if not isinstance(asset, dict):
-            continue
-        if not _is_viable_tabular_asset(asset):
-            continue
+            results = payload.get("results") or payload.get("data") or []
+            for asset in results:
+                if not isinstance(asset, dict):
+                    continue
+                if not _is_viable_tabular_asset(asset):
+                    continue
 
-        dataset_id = _extract_dataset_id(asset)
-        if dataset_id and dataset_id not in seen:
-            seen.add(dataset_id)
-            dataset_ids.append(dataset_id)
+                dataset_id = _extract_dataset_id(asset)
+                if dataset_id and dataset_id not in seen and len(dataset_ids) < limit:
+                    seen.add(dataset_id)
+                    dataset_ids.append(dataset_id)
+
+            offset += len(results)
+            total = payload.get("resultSetSize")
+            if not results or (isinstance(total, int) and offset >= total):
+                break
 
     return dataset_ids
 

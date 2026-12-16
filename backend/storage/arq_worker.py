@@ -433,6 +433,7 @@ async def process_dataset_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]
                 http_timeout_seconds=http_timeout_seconds,
                 spatial_label=spatial_label,
                 full_dataset=full_dataset,
+                max_full_bytes=dataset_meta.get("max_full_bytes"),
             )
         except SourceUnavailableError as exc:
             job_try = int(ctx.get("job_try") or 1)
