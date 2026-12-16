@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 /**
- * A column's distribution from the profiler's `plot` (computed on the
- * profiled sample), drawn with Vega-Lite. Hovering a bar shows what it covers
- * (a value range, a date range, a value or a word) and how many sampled rows
- * fall in it.
+ * A column's distribution from the profiler's `plot`, drawn with Vega-Lite.
+ * Hovering a bar shows what it covers (a value range, a date range, a value or
+ * a word) and how many rows fall in it: all of the dataset's rows when the plot
+ * says `computed_on: "all_rows"` (full-dataset profiles), else the profiled sample's.
  *
  * Plot types (atlas-profiler 0.1.0; older profiles have 10 plain bins):
  * - histogram_numerical:   [{ bin_start, bin_end, count }] equal bins over a range that
@@ -22,6 +22,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 const COLOR = '#64518c'
 const HOVER_COLOR = '#f1ecf8'
 const COUNT_TITLE = 'Rows in sample'
+const ALL_ROWS_COUNT_TITLE = 'Rows'
 
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
 
@@ -171,7 +172,7 @@ function binnedSpec(chart, width, height) {
   const max = Math.max(...chart.rows.map((d) => d.count), 1)
   const tooltip = [
     { field: 'range', type: 'nominal', title: chart.rangeTitle },
-    { field: 'count', type: 'quantitative', title: COUNT_TITLE, format: ',' },
+    { field: 'count', type: 'quantitative', title: chart.countTitle, format: ',' },
   ]
   const x = { field: 'i', type: 'quantitative', bin: { binned: true }, axis: null, scale: { domain: [0, n] } }
   return {
@@ -227,7 +228,7 @@ function topSpec(chart, width) {
       x: { field: 'count', type: 'quantitative', axis: null },
       tooltip: [
         { field: 'value', type: 'nominal', title: chart.valueTitle },
-        { field: 'count', type: 'quantitative', title: COUNT_TITLE, format: ',' },
+        { field: 'count', type: 'quantitative', title: chart.countTitle, format: ',' },
       ],
     },
   }
@@ -239,7 +240,10 @@ function topSpec(chart, width) {
  * @param {number} height - in px, for binned plots (top values/words use one row each)
  */
 export default function ColumnHistogram({ plot, width = 160, height = 56 }) {
-  const chart = useMemo(() => chartData(plot), [plot])
+  const chart = useMemo(() => {
+    const data = chartData(plot)
+    return data && { ...data, countTitle: plot.computed_on === 'all_rows' ? ALL_ROWS_COUNT_TITLE : COUNT_TITLE }
+  }, [plot])
   const ref = useRef(null)
   const [failed, setFailed] = useState(false)
 

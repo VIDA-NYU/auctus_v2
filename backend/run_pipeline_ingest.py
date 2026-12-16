@@ -244,8 +244,13 @@ def build_dataset_meta(
 	max_sample_bytes: int,
 	http_timeout_seconds: float,
 	socrata_updated_at: str | None,
+	profile_mode: str = "sample",
 ) -> dict[str, Any]:
-	"""Build the payload handed to the ARQ worker."""
+	"""Build the payload handed to the ARQ worker.
+
+	``profile_mode`` travels with each job ("full" or "sample"), so a worker
+	restart or a config edit mid-run can't change how a queued dataset is profiled.
+	"""
 	return {
 		"dataset_id": dataset_id,
 		"provider": provider,
@@ -256,6 +261,7 @@ def build_dataset_meta(
 		"max_sample_bytes": max_sample_bytes,
 		"http_timeout_seconds": http_timeout_seconds,
 		"socrata_updated_at": socrata_updated_at,
+		"profile_mode": profile_mode,
 	}
 
 
@@ -313,6 +319,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 		metavar="N",
 		help="crawl at most N portals per provider, in registry order (socrata.json starts with "
 		"NYC Open Data). Combines with development_safeguards: the stricter cap applies.",
+	)
+	parser.add_argument(
+		"--full-dataset",
+		action="store_true",
+		help="download and profile every row of each dataset instead of a sample "
+		"(max_sample_rows). Off by default: it is much slower and has to be asked for. "
+		"Datasets already indexed from a sample are profiled again in full even if "
+		"unchanged at the source.",
 	)
 	parser.add_argument(
 		"--no-safeguards",
@@ -401,6 +415,18 @@ async def main(argv: list[str] | None = None) -> None:
 	)
 	LOGGER.info("Ingest limits: %s", limits_text)
 
+	# Full-dataset profiling is opt-in: --full-dataset for one run, or
+	# profile_full_dataset in config.json. Without either, datasets are sampled.
+	profile_mode = "full" if (args.full_dataset or pipeline_settings.get("profile_full_dataset") is True) else "sample"
+	if profile_mode == "full":
+		LOGGER.info(
+			"Profile mode: FULL dataset (%s): every row is downloaded and profiled; "
+			"datasets indexed from a sample are profiled again",
+			"--full-dataset" if args.full_dataset else "profile_full_dataset in config",
+		)
+	else:
+		LOGGER.info("Profile mode: sample (up to %d rows per dataset; --full-dataset profiles every row)", max_sample_rows)
+
 	redis_host = os.getenv("REDIS_HOST", "localhost")
 	redis_port = int(os.getenv("REDIS_PORT", "6379"))
 	redis_pool = await create_pool(RedisSettings(host=redis_host, port=redis_port))
@@ -478,19 +504,31 @@ async def main(argv: list[str] | None = None) -> None:
 							existing_source = existing_doc.get("_source") if existing_found and isinstance(existing_doc, dict) else None
 							indexed_updated_at = extract_indexed_update_timestamp(existing_source)
 
-							if (
+							up_to_date = (
 								existing_found
 								and indexed_updated_at
 								and socrata_updated_at
 								and indexed_updated_at == socrata_updated_at
-							):
+							)
+							# A full run upgrades datasets profiled from a sample; a sample
+							# run never downgrades a full profile of an unchanged dataset.
+							needs_full_profile = (
+								profile_mode == "full"
+								and (existing_source or {}).get("profile_mode") != "full"
+							)
+							if up_to_date and not needs_full_profile:
 								LOGGER.info("⏭️ Dataset %s is up-to-date in OpenSearch. Skipping processing.", dataset_id)
 								continue
+							if up_to_date and needs_full_profile:
+								LOGGER.info(
+									"Dataset %s is up-to-date but was profiled from a sample. Profiling the full dataset.",
+									dataset_id,
+								)
 
 							if not existing_found:
 								LOGGER.info("Dataset %s is new to OpenSearch. Proceeding with full ingestion.", dataset_id)
 
-							if existing_found and indexed_updated_at and socrata_updated_at:
+							if existing_found and indexed_updated_at and socrata_updated_at and not up_to_date:
 								LOGGER.info(
 									"Dataset %s is stale in OpenSearch (indexed=%s, socrata=%s). Reprocessing.",
 									dataset_id,
@@ -515,6 +553,7 @@ async def main(argv: list[str] | None = None) -> None:
 						max_sample_bytes=max_sample_bytes,
 						http_timeout_seconds=http_timeout_seconds,
 						socrata_updated_at=socrata_updated_at,
+						profile_mode=profile_mode,
 					)
 
 					await redis_pool.enqueue_job("process_dataset_task", dataset_meta)

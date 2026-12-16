@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import io
 import json
 import logging
 import math
@@ -19,9 +20,8 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
-import pandas as pd
 from atlas_profiler import process_dataset
 from dateutil.parser import parse as parse_datetime
 import httpx
@@ -52,18 +52,6 @@ def _load_active_portal_config() -> tuple[dict[str, Any], dict[str, Any]]:
     portal_cfg = portals.get(active, {}) if active else {}
     pipeline_settings = cfg.get("pipeline_settings", {})
     return portal_cfg, pipeline_settings
-
-LAT_NAME_RE = re.compile(r"(^|[^a-z])(lat|latitude)([^a-z]|$)", re.IGNORECASE)
-LON_NAME_RE = re.compile(r"(^|[^a-z])(lon|lng|long|longitude)([^a-z]|$)", re.IGNORECASE)
-DATE_NAME_RE = re.compile(
-    r"(^|[^a-z])(date|time|timestamp|created|updated|opened|closed|start|end)([^a-z]|$)",
-    re.IGNORECASE,
-)
-WKT_POINT_RE = re.compile(
-    r"POINT\s*\(\s*([-+]?\d+(?:\.\d+)?)\s+([-+]?\d+(?:\.\d+)?)\s*\)",
-    re.IGNORECASE,
-)
-
 
 @dataclass
 class SampleStats:
@@ -116,6 +104,44 @@ def _normalize_iso_date(value: Any) -> str | None:
 def socrata_sample_csv_url(base_url: str, dataset_id: str, max_rows: int) -> str:
     """SODA CSV endpoint returning at most `max_rows` rows, for profiling samples."""
     return f"{base_url.rstrip('/')}/resource/{dataset_id}.csv?$limit={int(max_rows)}"
+
+
+# Full-dataset profiling downloads the bulk export (/api/v3/views/{id}/export.csv),
+# not SODA: a SODA query for millions of rows sends nothing for minutes and the
+# connection gets dropped, and paging SODA with $offset gets slower with every
+# page (skipping 20M rows takes ~2 minutes) while :id paging isn't supported on
+# every dataset. The export starts after up to about a minute and then streams
+# at several MB/s. Its header has the columns' display names, which are renamed
+# to the API field names the sample has (see field_name_header), so both modes
+# give profiles with the same column names.
+FULL_DOWNLOAD_FIRST_BYTE_SECONDS = 300.0
+
+
+def field_name_header(header_line: bytes, view_columns: list[dict[str, Any]]) -> bytes:
+    """The export's header line with each display name replaced by its API field name.
+
+    ``view_columns`` is the view metadata's ``columns`` (``name``, ``fieldName``).
+    Columns are matched by name, or by position when the names don't all match
+    and the counts agree; otherwise the header is returned unchanged.
+    """
+    ending = b"\r\n" if header_line.endswith(b"\r\n") else b"\n"
+    text = header_line.decode("utf-8-sig", errors="replace").rstrip("\r\n")
+    names = next(csv.reader([text]), [])
+    columns = [
+        c for c in view_columns
+        if isinstance(c, dict) and c.get("fieldName") and not str(c["fieldName"]).startswith(":")
+    ]
+    by_name = {str(c.get("name")): str(c["fieldName"]) for c in columns}
+    if names and all(n in by_name for n in names) and len(set(names)) == len(names):
+        fields = [by_name[n] for n in names]
+    elif names and len(names) == len(columns):
+        fields = [str(c["fieldName"]) for c in columns]
+    else:
+        LOGGER.warning("Could not match the export's columns to field names; keeping display names")
+        return header_line
+    buffer = io.StringIO()
+    csv.writer(buffer, lineterminator="").writerow(fields)
+    return buffer.getvalue().encode("utf-8") + ending
 
 
 def socrata_export_csv_url(base_url: str, dataset_id: str) -> str:
@@ -174,13 +200,37 @@ def _readable_bytes(num_bytes: int) -> str:
     return f"{num_bytes} B"
 
 
+def _trim_to_last_newline(path: Path) -> int:
+    """Cut the file after its last newline; return the new size in bytes."""
+    with open(path, "rb+") as fh:
+        fh.seek(0, 2)
+        size = fh.tell()
+        block = 64 * 1024
+        position = size
+        while position > 0:
+            start = max(0, position - block)
+            fh.seek(start)
+            found = fh.read(position - start).rfind(b"\n")
+            if found != -1:
+                fh.truncate(start + found + 1)
+                return start + found + 1
+            position = start
+        return size  # no newline at all: keep it, the profiler will report the error
+
+
 async def stream_csv_sample(
     client: httpx.AsyncClient,
     csv_url: str,
     max_rows: int | None = None,
     max_bytes: int | None = None,
+    full: bool = False,
+    rewrite_header: Callable[[bytes], bytes] | None = None,
 ) -> SampleStats:
-    """Stream a bounded sample from the CSV endpoint into a temp file."""
+    """Stream the CSV endpoint into a temp file: a bounded sample, or with
+    ``full=True`` the whole response (no row or byte cap). ``rewrite_header``
+    is applied to the first line (e.g. field_name_header)."""
+    if full:
+        max_rows = max_bytes = math.inf
     if max_rows is None:
         max_rows = DEFAULT_MAX_SAMPLE_ROWS
     if max_bytes is None:
@@ -190,6 +240,7 @@ async def stream_csv_sample(
     newline_count = 0
     truncated_by_rows = False
     truncated_by_bytes = False
+    header = b"" if rewrite_header else None  # buffered until its newline
 
     try:
         async with client.stream("GET", csv_url) as response:
@@ -197,6 +248,13 @@ async def stream_csv_sample(
             async for chunk in response.aiter_bytes():
                 if not chunk:
                     continue
+                if header is not None:
+                    header += chunk
+                    end = header.find(b"\n")
+                    if end == -1:
+                        continue
+                    chunk = rewrite_header(header[: end + 1]) + header[end + 1 :]
+                    header = None
 
                 remaining = max_bytes - bytes_written
                 if remaining <= 0:
@@ -204,7 +262,7 @@ async def stream_csv_sample(
                     break
 
                 if len(chunk) > remaining:
-                    chunk = chunk[:remaining]
+                    chunk = chunk[: int(remaining)]
                     truncated_by_bytes = True
 
                 tmp.write(chunk)
@@ -224,6 +282,11 @@ async def stream_csv_sample(
             tmp.flush()
             tmp.close()
 
+    if truncated_by_rows or truncated_by_bytes:
+        # The download stopped mid-stream: drop the incomplete last line, which
+        # would otherwise make the CSV fail to parse (e.g. an unterminated quote).
+        bytes_written = _trim_to_last_newline(Path(tmp.name))
+
     return SampleStats(
         sample_path=Path(tmp.name),
         bytes_written=bytes_written,
@@ -234,91 +297,82 @@ async def stream_csv_sample(
 
 
 # ---------------------------------------------------------------------------
-# Fallback parsing / feature inference
+# Coverage from the profiler
 # ---------------------------------------------------------------------------
 
-def _safe_float(value: Any) -> float | None:
-    if value in (None, ""):
-        return None
+# Bookkeeping columns: when the portal or publisher last touched the row, not
+# when the data is about. Left out of the dataset's temporal coverage.
+BOOKKEEPING_DATE_RE = re.compile(
+    r"(^|[^a-z])(updated?|modified|last_?update[sd]?|last_?modified|refresh(ed)?|loaded|"
+    r"as_?of|extract(ed)?|run_?date|record_?date|created_?at|updated_?at)([^a-z]|$)",
+    re.IGNORECASE,
+)
+# A column whose whole range is this close to the profiling time is treated as a
+# refresh stamp (e.g. every row says "today") when other date columns exist.
+REFRESH_STAMP_SECONDS = 2 * 24 * 3600
+# Column bounds outside these years are data-entry errors (e.g. 0001-01-01 for a
+# missing date) and are ignored, so one bad value doesn't stretch the coverage.
+PLAUSIBLE_DATES = (
+    datetime(1800, 1, 1, tzinfo=timezone.utc).timestamp(),
+    datetime(2200, 1, 1, tzinfo=timezone.utc).timestamp(),
+)
+
+
+def _epoch_to_date(seconds: Any) -> str | None:
     try:
-        number = float(str(value).strip())
-        if math.isnan(number) or math.isinf(number):
-            return None
-        return number
-    except Exception:
+        return datetime.fromtimestamp(float(seconds), tz=timezone.utc).date().isoformat()
+    except (TypeError, ValueError, OverflowError, OSError):
         return None
 
 
-def _safe_datetime(value: Any) -> datetime | None:
-    if value in (None, ""):
-        return None
-    text = str(value).strip()
-    try:
-        dt = parse_datetime(text)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt
-    except Exception:
-        return None
+def temporal_coverage_from_profile(
+    profiler_output: dict[str, Any],
+    profiled_at: datetime | None = None,
+) -> tuple[str | None, str | None]:
+    """The dataset's time span (start, end as YYYY-MM-DD) from atlas-profiler's
+    ``temporal_coverage``, or (None, None).
 
+    The profiler finds date columns by their values and gives each one's range
+    (epoch seconds). The span runs from the earliest start to the latest end
+    over the date columns, leaving out bookkeeping columns (BOOKKEEPING_DATE_RE),
+    implausible bounds (outside PLAUSIBLE_DATES) and, when other date columns
+    remain, refresh stamps (a range entirely within REFRESH_STAMP_SECONDS of
+    profiling).
+    """
+    now = (profiled_at or datetime.now(timezone.utc)).timestamp()
+    columns: list[tuple[str, float, float]] = []
+    for entry in profiler_output.get("temporal_coverage") or []:
+        if not isinstance(entry, dict):
+            continue
+        name = " ".join(str(n) for n in entry.get("column_names") or [])
+        lows, highs = [], []
+        for item in entry.get("ranges") or []:
+            bounds = item.get("range") if isinstance(item, dict) else None
+            if isinstance(bounds, dict):
+                if isinstance(bounds.get("gte"), (int, float)):
+                    lows.append(float(bounds["gte"]))
+                if isinstance(bounds.get("lte"), (int, float)):
+                    highs.append(float(bounds["lte"]))
+        low_bound, high_bound = PLAUSIBLE_DATES
+        lows = [v for v in lows if low_bound <= v <= high_bound]
+        highs = [v for v in highs if low_bound <= v <= high_bound]
+        if lows or highs:
+            columns.append((name, min(lows) if lows else None, max(highs) if highs else None))
 
-def _candidate_wkt_point(value: Any) -> tuple[float, float] | None:
-    if not isinstance(value, str):
-        return None
-    match = WKT_POINT_RE.search(value)
-    if not match:
-        return None
-    lon = _safe_float(match.group(1))
-    lat = _safe_float(match.group(2))
-    if lon is None or lat is None:
-        return None
-    return lon, lat
-
-
-def infer_spatial_bbox(headers: list[str], rows: list[dict[str, str]]) -> list[float] | None:
-    """Build [minLon, minLat, maxLon, maxLat] from raw sample fallback tracking."""
-    lat_columns = [h for h in headers if LAT_NAME_RE.search(h)]
-    lon_columns = [h for h in headers if LON_NAME_RE.search(h)]
-
-    lat_values: list[float] = []
-    lon_values: list[float] = []
-
-    for row in rows:
-        for lat_col in lat_columns:
-            lat = _safe_float(row.get(lat_col))
-            if lat is not None and -90.0 <= lat <= 90.0:
-                lat_values.append(lat)
-        for lon_col in lon_columns:
-            lon = _safe_float(row.get(lon_col))
-            if lon is not None and -180.0 <= lon <= 180.0:
-                lon_values.append(lon)
-
-        for value in row.values():
-            point = _candidate_wkt_point(value)
-            if point and -90.0 <= point[1] <= 90.0 and -180.0 <= point[0] <= 180.0:
-                lon_values.append(point[0])
-                lat_values.append(point[1])
-
-    if not lat_values or not lon_values:
-        return None
-
-    return [min(lon_values), min(lat_values), max(lon_values), max(lat_values)]
-
-
-def infer_temporal_range(headers: list[str], rows: list[dict[str, str]]) -> tuple[str | None, str | None]:
-    candidate_columns = [h for h in headers if DATE_NAME_RE.search(h)]
-    values: list[datetime] = []
-
-    for row in rows:
-        for col in candidate_columns:
-            dt = _safe_datetime(row.get(col))
-            if dt is not None:
-                values.append(dt)
-
-    if not values:
-        return None, None
-
-    return min(values).date().isoformat(), max(values).date().isoformat()
+    kept = [c for c in columns if not BOOKKEEPING_DATE_RE.search(c[0])]
+    not_stamps = [
+        c for c in kept
+        if not (c[1] is not None and c[2] is not None
+                and now - c[1] <= REFRESH_STAMP_SECONDS and now - c[2] <= REFRESH_STAMP_SECONDS)
+    ]
+    if not_stamps:
+        kept = not_stamps
+    starts = [c[1] for c in kept if c[1] is not None]
+    ends = [c[2] for c in kept if c[2] is not None]
+    return (
+        _epoch_to_date(min(starts)) if starts else None,
+        _epoch_to_date(max(ends)) if ends else None,
+    )
 
 
 def _valid_bbox(bbox: Any) -> bool:
@@ -335,29 +389,21 @@ def _valid_bbox(bbox: Any) -> bool:
     )
 
 
-def _safe_bbox_from_profiler_or_sample(
-    profiler_output: dict[str, Any],
-    inferred_bbox: list[float] | None,
-) -> list[float] | None:
-    """A WGS84 bounding box found in the data, or None.
+def _profiler_bbox(profiler_output: dict[str, Any]) -> list[float] | None:
+    """The profiler's WGS84 bounding box, if it gives a valid one.
 
     There is deliberately no default box: a made-up box makes the dataset
     match spatial searches for places it has no data about.
     """
-    candidate = profiler_output.get("spatial_bbox") or profiler_output.get("bbox") or inferred_bbox
+    candidate = profiler_output.get("spatial_bbox") or profiler_output.get("bbox")
     if _valid_bbox(candidate):
         return [float(v) for v in candidate]
     return None
 
 
-# ---------------------------------------------------------------------------
-# Unified catalog output
-# ---------------------------------------------------------------------------
-
 def _merge_profiler_output(
     profiler_output: dict[str, Any],
     sample_stats: SampleStats,
-    spatial_bbox: list[float] | None,
 ) -> dict[str, Any]:
     """Flatten atlas-profiler fields directly into profiler_metadata layout."""
     
@@ -390,7 +436,7 @@ def _merge_profiler_output(
     meta.setdefault("nb_categorical_columns", profiler_output.get("nb_categorical_columns", 0))
     
     # Compute safe validated internal spatial coordinates
-    bbox = _safe_bbox_from_profiler_or_sample(profiler_output, spatial_bbox)
+    bbox = _profiler_bbox(profiler_output)
     if bbox:
         meta["spatial_bbox"] = bbox
     else:
@@ -399,8 +445,15 @@ def _merge_profiler_output(
     return meta
 
 
-def _run_profiler(sample_path: Path) -> Any:
-    """Load the CSV sample and run atlas-profiler on it (blocking).
+def _run_profiler(csv_path: Path, full_dataset: bool = False) -> Any:
+    """Run atlas-profiler on the downloaded CSV file (blocking).
+
+    Given the file's path, the profiler reads the CSV itself and computes the
+    row count, per-column statistics and latitude/longitude coverage over every
+    row of the file; column types and value ranges come from a uniform random
+    sample of it when the file is large (at least 10,000 rows). With
+    ``full_dataset`` (the whole dataset was downloaded), ``full_statistics``
+    also computes the histograms over every row.
 
     With ``plots=True`` the profiler also stores each column's distribution
     (``columns[].plot``), shown in the dataset sample view; plots are not
@@ -409,15 +462,15 @@ def _run_profiler(sample_path: Path) -> Any:
     together), which would fail the whole profile, so then profile again
     without plots.
     """
-    df = pd.read_csv(sample_path)
 
     def run(plots: bool) -> Any:
         return process_dataset(
-            df,
+            str(csv_path),
             geo_classifier=True,
             geo_classifier_threshold=0.5,
             coverage=True,
             plots=plots,
+            full_statistics=full_dataset and plots,
             include_sample=True,
         )
 
@@ -435,8 +488,14 @@ async def build_validation_record(
     max_sample_bytes: int | None = None,
     http_timeout_seconds: float | None = None,
     spatial_label: str | None = None,
+    full_dataset: bool = False,
 ) -> dict[str, Any]:
     """Run the full workflow for a specific Socrata dataset and return a catalog-shaped JSON record.
+
+    By default only a sample is downloaded and profiled (``max_sample_rows`` /
+    ``max_sample_bytes``). With ``full_dataset`` the whole dataset is downloaded
+    and profiled (see ``profile_mode`` in the record). Coverage, types and
+    statistics all come from atlas-profiler.
 
     Configuration for portals and pipeline limits is read from `backend/config/config.json`.
     """
@@ -447,13 +506,20 @@ async def build_validation_record(
     max_rows = int(max_sample_rows if max_sample_rows is not None else pipeline_settings.get("max_sample_rows", DEFAULT_MAX_SAMPLE_ROWS))
     max_bytes = int(max_sample_bytes if max_sample_bytes is not None else pipeline_settings.get("max_sample_bytes", DEFAULT_MAX_SAMPLE_BYTES))
     timeout_seconds = float(http_timeout_seconds if http_timeout_seconds is not None else pipeline_settings.get("http_timeout_seconds", DEFAULT_HTTP_TIMEOUT_SECONDS))
-    http_timeout = httpx.Timeout(timeout_seconds, connect=15.0)
+    # A read timeout: how long to wait for each part of the response, not for
+    # the whole download, so large full downloads aren't cut off. The export
+    # can take a minute or more to send its first byte.
+    read_timeout = max(timeout_seconds, FULL_DOWNLOAD_FIRST_BYTE_SECONDS) if full_dataset else timeout_seconds
+    http_timeout = httpx.Timeout(read_timeout, connect=15.0)
 
     errors: list[str] = []
-    sample_csv_url = socrata_sample_csv_url(base_url, dataset_id, max_rows)
+    if full_dataset:
+        csv_url = socrata_export_csv_url(base_url, dataset_id)
+    else:
+        csv_url = socrata_sample_csv_url(base_url, dataset_id, max_rows)
 
     # Both requests must succeed: without the metadata the record would have no
-    # title or description, and without the sample there is nothing to profile.
+    # title or description, and without the data there is nothing to profile.
     # Failures raise SourceUnavailableError so that the worker keeps the
     # dataset's previous record instead of overwriting it with a partial one.
     async with httpx.AsyncClient(timeout=http_timeout, follow_redirects=True) as client:
@@ -461,63 +527,54 @@ async def build_validation_record(
             f"Metadata request for {dataset_id}",
             lambda: fetch_socrata_metadata(client, dataset_id, base_url),
         )
+        view_columns = (socrata.get("socrata_metadata") or {}).get("columns") or []
+        rewrite_header = (lambda line: field_name_header(line, view_columns)) if full_dataset else None
         sample_stats = await _with_http_retries(
-            f"Sample download for {dataset_id}",
-            lambda: stream_csv_sample(client, sample_csv_url, max_rows=max_rows, max_bytes=max_bytes),
+            f"{'Full download' if full_dataset else 'Sample download'} for {dataset_id}",
+            lambda: stream_csv_sample(
+                client, csv_url, max_rows=max_rows, max_bytes=max_bytes,
+                full=full_dataset, rewrite_header=rewrite_header,
+            ),
         )
-
-    # Load complete lines from file to check sample shapes safely
-    headers: list[str] = []
-    rows: list[dict[str, str]] = []
-    try:
-        with open(sample_stats.sample_path, mode="r", encoding="utf-8", errors="replace") as f:
-            reader = csv.DictReader(f)
-            headers = reader.fieldnames or []
-            rows = list(reader)
-    except Exception as exc:
-        errors.append(f"fallback_csv_parse_error: {exc}")
-
-    spatial_bbox = infer_spatial_bbox(headers, rows)
-    temporal_start, temporal_end = infer_temporal_range(headers, rows)
-
-    try:
-        # CPU-heavy and synchronous: run it in a thread so it doesn't block the
-        # event loop. In the ARQ worker several datasets are processed
-        # concurrently, and a blocked loop makes the other jobs' HTTP and Redis
-        # connections time out.
-        profiler_output = await asyncio.to_thread(_run_profiler, sample_stats.sample_path)
-        if not isinstance(profiler_output, dict):
-            profiler_output = dict(profiler_output)
-    except Exception as exc:
-        LOGGER.exception("atlas-profiler execution failed")
-        profiler_output = {
-            "nb_rows": len(rows),
-            "types": ["categorical"],
-            "columns": [],
-            "attribute_keywords": headers,
-            "error": str(exc),
-        }
-        errors.append(f"profiler_error: {exc}")
-
-    profiler_metadata = _merge_profiler_output(
-        profiler_output,
-        sample_stats,
-        spatial_bbox,
+    LOGGER.info(
+        "Downloaded %s of dataset %s (%s, %d lines)",
+        "all rows" if full_dataset else "a sample",
+        dataset_id,
+        _readable_bytes(sample_stats.bytes_written),
+        sample_stats.newline_count,
     )
 
-    # Build a compact CSV sample (header + up to 20 rows) for downstream
-    # consumers such as AutoDDG. It is stored in the MinIO full record and
-    # stripped from the search index by isolate_search_payload().
-    sample_csv = ""
-    if headers:
-        import io
+    profiled_at = datetime.now(timezone.utc)
+    try:
+        try:
+            # CPU-heavy and synchronous: run it in a thread so it doesn't block the
+            # event loop. In the ARQ worker several datasets are processed
+            # concurrently, and a blocked loop makes the other jobs' HTTP and Redis
+            # connections time out.
+            profiler_output = await asyncio.to_thread(_run_profiler, sample_stats.sample_path, full_dataset)
+            if not isinstance(profiler_output, dict):
+                profiler_output = dict(profiler_output)
+        except Exception as exc:
+            LOGGER.exception("atlas-profiler execution failed")
+            headers = _csv_header(sample_stats.sample_path)
+            profiler_output = {
+                "types": ["categorical"],
+                "columns": [],
+                "attribute_keywords": headers,
+                "sample": _csv_head(sample_stats.sample_path, SAMPLE_CSV_ROWS),
+                "error": str(exc),
+            }
+            errors.append(f"profiler_error: {exc}")
+    finally:
+        sample_stats.sample_path.unlink(missing_ok=True)  # full downloads can be large
 
-        buffer = io.StringIO()
-        writer = csv.DictWriter(buffer, fieldnames=headers, extrasaction="ignore")
-        writer.writeheader()
-        for row in rows[:20]:
-            writer.writerow(row)
-        sample_csv = buffer.getvalue()
+    profiler_metadata = _merge_profiler_output(profiler_output, sample_stats)
+    temporal_start, temporal_end = temporal_coverage_from_profile(profiler_output, profiled_at)
+
+    # A few example rows (header + up to 20, picked at random by the profiler)
+    # for downstream consumers such as AutoDDG. Stored in the MinIO full record
+    # and stripped from the search index by isolate_search_payload().
+    sample_csv = profiler_output.get("sample") if isinstance(profiler_output.get("sample"), str) else ""
 
     record = {
         "id": socrata["id"],
@@ -528,10 +585,13 @@ async def build_validation_record(
         "source": socrata["source"],
         "download_url": socrata["download_url"],
         "sample": sample_csv,
-        
+        # How the profile was made: "full" (every row downloaded and profiled)
+        # or "sample" (the first max_sample_rows rows).
+        "profile_mode": "full" if full_dataset else "sample",
+
         # Mirror types array layout flat on the root level as established in synthetic sample
         "types": profiler_metadata.get("types", []),
-        
+
         "temporal_coverage": {
             "start": temporal_start,
             "end": temporal_end,
@@ -548,6 +608,27 @@ async def build_validation_record(
         record["spatial_coverage"] = spatial
 
     return record
+
+
+SAMPLE_CSV_ROWS = 20
+
+
+def _csv_header(path: Path) -> list[str]:
+    """Column names from the CSV's first line, or [] if it can't be read."""
+    try:
+        with open(path, mode="r", encoding="utf-8", errors="replace", newline="") as fh:
+            return next(csv.reader(fh), [])
+    except Exception:
+        return []
+
+
+def _csv_head(path: Path, rows: int) -> str:
+    """The CSV's header and first ``rows`` lines, as text, or "" if it can't be read."""
+    try:
+        with open(path, mode="r", encoding="utf-8", errors="replace", newline="") as fh:
+            return "".join(line for _, line in zip(range(rows + 1), fh))
+    except Exception:
+        return ""
 
 
 async def main() -> None:

@@ -68,9 +68,10 @@ shown next to the title in the results and in the dataset details.
 
 Portals rarely give a file size (Socrata doesn't, and its CSV export is
 streamed without a length), and downloading every full dataset to measure it
-would be too expensive. So the size is **estimated**: the profiling sample's
+would be too expensive. So by default the size is **estimated**: the profiling sample's
 bytes per row times the portal's row count, shown with a `~`. When the whole
-dataset fits in the sample, the size is exact. In tests the estimate was
+dataset fits in the sample, or was downloaded in full (`--full-dataset`), the
+size is exact. In tests the estimate was
 within about 5–35% of the real CSV size, usually on the low side. The logic is
 in `backend/dataset_size.py`.
 

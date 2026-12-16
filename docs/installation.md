@@ -132,7 +132,7 @@ them for the worker, which samples, profiles and describes each one (see
 [Architecture](architecture.md#the-end-to-end-data-lifecycle)). From `backend/`:
 
 ```bash
-python3 run_pipeline_ingest.py [LIMIT] [--max-portals N] [--no-safeguards]
+python3 run_pipeline_ingest.py [LIMIT] [--max-portals N] [--no-safeguards] [--full-dataset]
 ```
 
 | Option | Meaning |
@@ -140,6 +140,7 @@ python3 run_pipeline_ingest.py [LIMIT] [--max-portals N] [--no-safeguards]
 | `LIMIT` | Maximum datasets **per portal** (default 10) |
 | `--max-portals N` | Crawl only the first N portals in `backend/config/socrata.json` (NYC Open Data is first) |
 | `--no-safeguards` | Ignore `development_safeguards` for this run (see below) |
+| `--full-dataset` | Download and profile **every row** of each dataset instead of a sample (see below) |
 
 `backend/config/config.json` has `development_safeguards` **enabled** by
 default. It caps every run at 3 portals and 4 datasets per portal, so nobody
@@ -156,6 +157,38 @@ python3 run_pipeline_ingest.py 50 --max-portals 1 --no-safeguards   # 50 dataset
     `--no-safeguards` without `--max-portals` crawls **all** portals in the
     registry (about 60). Even a small `LIMIT` then means hundreds of datasets,
     each with an LLM call.
+
+### Profiling the whole dataset
+
+By default the worker profiles only a **sample** of each dataset: its first
+`max_sample_rows` rows (500). That is fast, but the statistics, plots, and
+temporal and spatial coverage then describe those rows only, not the dataset.
+
+`--full-dataset` downloads every row of each dataset and profiles all of it.
+It is much slower (large tables are millions of rows and several GB), so it is
+**off by default** and has to be asked for on each run: rebuilding the index,
+or re-running the ingest, never profiles in full unless the command says so.
+
+```bash
+python3 run_pipeline_ingest.py 100 --max-portals 1 --no-safeguards --full-dataset
+```
+
+- A run with `--full-dataset` also profiles again, in full, the datasets
+  already indexed from a sample, even if they haven't changed at the source.
+  A run without it never replaces a full profile with a sample: unchanged
+  datasets are skipped as usual.
+- Each record says how it was profiled in `profile_mode` (`"full"` or
+  `"sample"`), and the first log lines show the mode of the run.
+- The mode is set per run and travels with each queued dataset, so editing
+  the config while jobs are queued doesn't change them.
+- Whole datasets come from the portal's bulk export (for Socrata,
+  `/api/v3/views/{id}/export.csv`), which streams at several MB/s: a table with
+  tens of millions of rows is several GB and takes tens of minutes to download.
+  One dataset may take up to `ARQ_JOB_TIMEOUT` seconds (default 6 hours; see
+  [Configuration](configuration.md)). The worker needs that much free disk in
+  its temporary folder for each dataset it processes at once.
+- Run long full ingests where the network stays up (e.g. on HSRN, not on a
+  laptop that may sleep): a dropped connection restarts that dataset's download.
 
 The driver only queues work. Follow the worker's progress with:
 
