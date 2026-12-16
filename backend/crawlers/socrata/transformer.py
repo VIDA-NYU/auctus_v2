@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import io
 import json
 import logging
 import math
@@ -19,7 +20,7 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from atlas_profiler import process_dataset
 from dateutil.parser import parse as parse_datetime
@@ -105,18 +106,42 @@ def socrata_sample_csv_url(base_url: str, dataset_id: str, max_rows: int) -> str
     return f"{base_url.rstrip('/')}/resource/{dataset_id}.csv?$limit={int(max_rows)}"
 
 
-# SODA returns at most $limit rows (1000 without it), so a full download asks
-# for more rows than any portal table has.
-FULL_DOWNLOAD_LIMIT = 1_000_000_000
+# Full-dataset profiling downloads the bulk export (/api/v3/views/{id}/export.csv),
+# not SODA: a SODA query for millions of rows sends nothing for minutes and the
+# connection gets dropped, and paging SODA with $offset gets slower with every
+# page (skipping 20M rows takes ~2 minutes) while :id paging isn't supported on
+# every dataset. The export starts after up to about a minute and then streams
+# at several MB/s. Its header has the columns' display names, which are renamed
+# to the API field names the sample has (see field_name_header), so both modes
+# give profiles with the same column names.
+FULL_DOWNLOAD_FIRST_BYTE_SECONDS = 300.0
 
 
-def socrata_full_csv_url(base_url: str, dataset_id: str) -> str:
-    """SODA CSV endpoint returning every row, for profiling the whole dataset.
+def field_name_header(header_line: bytes, view_columns: list[dict[str, Any]]) -> bytes:
+    """The export's header line with each display name replaced by its API field name.
 
-    Same columns (API field names) as the sample endpoint, so both modes give
-    profiles with the same column names.
+    ``view_columns`` is the view metadata's ``columns`` (``name``, ``fieldName``).
+    Columns are matched by name, or by position when the names don't all match
+    and the counts agree; otherwise the header is returned unchanged.
     """
-    return f"{base_url.rstrip('/')}/resource/{dataset_id}.csv?$limit={FULL_DOWNLOAD_LIMIT}"
+    ending = b"\r\n" if header_line.endswith(b"\r\n") else b"\n"
+    text = header_line.decode("utf-8-sig", errors="replace").rstrip("\r\n")
+    names = next(csv.reader([text]), [])
+    columns = [
+        c for c in view_columns
+        if isinstance(c, dict) and c.get("fieldName") and not str(c["fieldName"]).startswith(":")
+    ]
+    by_name = {str(c.get("name")): str(c["fieldName"]) for c in columns}
+    if names and all(n in by_name for n in names) and len(set(names)) == len(names):
+        fields = [by_name[n] for n in names]
+    elif names and len(names) == len(columns):
+        fields = [str(c["fieldName"]) for c in columns]
+    else:
+        LOGGER.warning("Could not match the export's columns to field names; keeping display names")
+        return header_line
+    buffer = io.StringIO()
+    csv.writer(buffer, lineterminator="").writerow(fields)
+    return buffer.getvalue().encode("utf-8") + ending
 
 
 def socrata_export_csv_url(base_url: str, dataset_id: str) -> str:
@@ -199,9 +224,11 @@ async def stream_csv_sample(
     max_rows: int | None = None,
     max_bytes: int | None = None,
     full: bool = False,
+    rewrite_header: Callable[[bytes], bytes] | None = None,
 ) -> SampleStats:
     """Stream the CSV endpoint into a temp file: a bounded sample, or with
-    ``full=True`` the whole response (no row or byte cap)."""
+    ``full=True`` the whole response (no row or byte cap). ``rewrite_header``
+    is applied to the first line (e.g. field_name_header)."""
     if full:
         max_rows = max_bytes = math.inf
     if max_rows is None:
@@ -213,6 +240,7 @@ async def stream_csv_sample(
     newline_count = 0
     truncated_by_rows = False
     truncated_by_bytes = False
+    header = b"" if rewrite_header else None  # buffered until its newline
 
     try:
         async with client.stream("GET", csv_url) as response:
@@ -220,6 +248,13 @@ async def stream_csv_sample(
             async for chunk in response.aiter_bytes():
                 if not chunk:
                     continue
+                if header is not None:
+                    header += chunk
+                    end = header.find(b"\n")
+                    if end == -1:
+                        continue
+                    chunk = rewrite_header(header[: end + 1]) + header[end + 1 :]
+                    header = None
 
                 remaining = max_bytes - bytes_written
                 if remaining <= 0:
@@ -275,6 +310,12 @@ BOOKKEEPING_DATE_RE = re.compile(
 # A column whose whole range is this close to the profiling time is treated as a
 # refresh stamp (e.g. every row says "today") when other date columns exist.
 REFRESH_STAMP_SECONDS = 2 * 24 * 3600
+# Column bounds outside these years are data-entry errors (e.g. 0001-01-01 for a
+# missing date) and are ignored, so one bad value doesn't stretch the coverage.
+PLAUSIBLE_DATES = (
+    datetime(1800, 1, 1, tzinfo=timezone.utc).timestamp(),
+    datetime(2200, 1, 1, tzinfo=timezone.utc).timestamp(),
+)
 
 
 def _epoch_to_date(seconds: Any) -> str | None:
@@ -293,9 +334,10 @@ def temporal_coverage_from_profile(
 
     The profiler finds date columns by their values and gives each one's range
     (epoch seconds). The span runs from the earliest start to the latest end
-    over the date columns, leaving out bookkeeping columns (BOOKKEEPING_DATE_RE)
-    and, when other date columns remain, refresh stamps (a range entirely within
-    REFRESH_STAMP_SECONDS of profiling).
+    over the date columns, leaving out bookkeeping columns (BOOKKEEPING_DATE_RE),
+    implausible bounds (outside PLAUSIBLE_DATES) and, when other date columns
+    remain, refresh stamps (a range entirely within REFRESH_STAMP_SECONDS of
+    profiling).
     """
     now = (profiled_at or datetime.now(timezone.utc)).timestamp()
     columns: list[tuple[str, float, float]] = []
@@ -311,16 +353,26 @@ def temporal_coverage_from_profile(
                     lows.append(float(bounds["gte"]))
                 if isinstance(bounds.get("lte"), (int, float)):
                     highs.append(float(bounds["lte"]))
-        if lows and highs:
-            columns.append((name, min(lows), max(highs)))
+        low_bound, high_bound = PLAUSIBLE_DATES
+        lows = [v for v in lows if low_bound <= v <= high_bound]
+        highs = [v for v in highs if low_bound <= v <= high_bound]
+        if lows or highs:
+            columns.append((name, min(lows) if lows else None, max(highs) if highs else None))
 
     kept = [c for c in columns if not BOOKKEEPING_DATE_RE.search(c[0])]
-    not_stamps = [c for c in kept if not (now - c[1] <= REFRESH_STAMP_SECONDS and now - c[2] <= REFRESH_STAMP_SECONDS)]
+    not_stamps = [
+        c for c in kept
+        if not (c[1] is not None and c[2] is not None
+                and now - c[1] <= REFRESH_STAMP_SECONDS and now - c[2] <= REFRESH_STAMP_SECONDS)
+    ]
     if not_stamps:
         kept = not_stamps
-    if not kept:
-        return None, None
-    return _epoch_to_date(min(c[1] for c in kept)), _epoch_to_date(max(c[2] for c in kept))
+    starts = [c[1] for c in kept if c[1] is not None]
+    ends = [c[2] for c in kept if c[2] is not None]
+    return (
+        _epoch_to_date(min(starts)) if starts else None,
+        _epoch_to_date(max(ends)) if ends else None,
+    )
 
 
 def _valid_bbox(bbox: Any) -> bool:
@@ -455,12 +507,14 @@ async def build_validation_record(
     max_bytes = int(max_sample_bytes if max_sample_bytes is not None else pipeline_settings.get("max_sample_bytes", DEFAULT_MAX_SAMPLE_BYTES))
     timeout_seconds = float(http_timeout_seconds if http_timeout_seconds is not None else pipeline_settings.get("http_timeout_seconds", DEFAULT_HTTP_TIMEOUT_SECONDS))
     # A read timeout: how long to wait for each part of the response, not for
-    # the whole download, so large full downloads aren't cut off.
-    http_timeout = httpx.Timeout(timeout_seconds, connect=15.0)
+    # the whole download, so large full downloads aren't cut off. The export
+    # can take a minute or more to send its first byte.
+    read_timeout = max(timeout_seconds, FULL_DOWNLOAD_FIRST_BYTE_SECONDS) if full_dataset else timeout_seconds
+    http_timeout = httpx.Timeout(read_timeout, connect=15.0)
 
     errors: list[str] = []
     if full_dataset:
-        csv_url = socrata_full_csv_url(base_url, dataset_id)
+        csv_url = socrata_export_csv_url(base_url, dataset_id)
     else:
         csv_url = socrata_sample_csv_url(base_url, dataset_id, max_rows)
 
@@ -473,9 +527,14 @@ async def build_validation_record(
             f"Metadata request for {dataset_id}",
             lambda: fetch_socrata_metadata(client, dataset_id, base_url),
         )
+        view_columns = (socrata.get("socrata_metadata") or {}).get("columns") or []
+        rewrite_header = (lambda line: field_name_header(line, view_columns)) if full_dataset else None
         sample_stats = await _with_http_retries(
             f"{'Full download' if full_dataset else 'Sample download'} for {dataset_id}",
-            lambda: stream_csv_sample(client, csv_url, max_rows=max_rows, max_bytes=max_bytes, full=full_dataset),
+            lambda: stream_csv_sample(
+                client, csv_url, max_rows=max_rows, max_bytes=max_bytes,
+                full=full_dataset, rewrite_header=rewrite_header,
+            ),
         )
     LOGGER.info(
         "Downloaded %s of dataset %s (%s, %d lines)",

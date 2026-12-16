@@ -181,8 +181,14 @@ python3 run_pipeline_ingest.py 100 --max-portals 1 --no-safeguards --full-datase
   `"sample"`), and the first log lines show the mode of the run.
 - The mode is set per run and travels with each queued dataset, so editing
   the config while jobs are queued doesn't change them.
-- One dataset may take up to `ARQ_JOB_TIMEOUT` seconds (default one hour;
-  see [Configuration](configuration.md)).
+- Whole datasets come from the portal's bulk export (for Socrata,
+  `/api/v3/views/{id}/export.csv`), which streams at several MB/s: a table with
+  tens of millions of rows is several GB and takes tens of minutes to download.
+  One dataset may take up to `ARQ_JOB_TIMEOUT` seconds (default 6 hours; see
+  [Configuration](configuration.md)). The worker needs that much free disk in
+  its temporary folder for each dataset it processes at once.
+- Run long full ingests where the network stays up (e.g. on HSRN, not on a
+  laptop that may sleep): a dropped connection restarts that dataset's download.
 
 The driver only queues work. Follow the worker's progress with:
 

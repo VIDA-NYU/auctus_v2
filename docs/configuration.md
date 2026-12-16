@@ -55,7 +55,7 @@ These choose which copy of the catalog is read and written. See
 | Variable | Default | Purpose |
 |---|---|---|
 | `ARQ_MAX_JOBS` | `4` | Datasets one worker processes at the same time. Each job profiles a sample (or the whole dataset with `--full-dataset`) and calls the LLM, so raise this only with enough CPU. |
-| `ARQ_JOB_TIMEOUT` | `3600` | Seconds one dataset may take before the worker gives up on it. Full-dataset profiling of large tables needs much longer than a sample. |
+| `ARQ_JOB_TIMEOUT` | `21600` (6 h) | Seconds one dataset may take before the worker gives up on it. Full-dataset profiling of a table with tens of millions of rows downloads several GB before profiling starts. |
 | `PORTKEY_API_KEY` | unset | NYU Portkey key, used by the worker for AutoDDG and by the backend to understand natural-language queries ([Interpret API](api/interpret.md)). Without it, descriptions are skipped and queries are searched as typed. **Secret:** keep it in `backend/.env` (git-ignored) or a Kubernetes Secret. |
 | `PORTKEY_BASE_URL` | `https://ai-gateway.apps.cloud.rt.nyu.edu/v1/` | Portkey gateway URL |
 | `AUTODDG_MODEL` | `@vertexai/gemini-2.5-flash` | LLM used by AutoDDG |

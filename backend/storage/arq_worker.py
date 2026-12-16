@@ -522,6 +522,6 @@ class WorkerSettings:
     # running more worker replicas instead of raising this.
     max_jobs = int(os.getenv("ARQ_MAX_JOBS", "4"))
     # Seconds one dataset may take (arq default: 300). Profiling the full
-    # dataset (--full-dataset) downloads whole files, which takes much longer
-    # for large tables than a sample.
-    job_timeout = int(os.getenv("ARQ_JOB_TIMEOUT", "3600"))
+    # dataset (--full-dataset) downloads whole files: tens of millions of rows
+    # are several GB, at a few MB/s, before profiling even starts.
+    job_timeout = int(os.getenv("ARQ_JOB_TIMEOUT", "21600"))
