@@ -98,7 +98,11 @@ function ResultsPage() {
     }
   }, [searchParams, setSearchParams])
 
-  const { results, loading, error, totalResults, suggestion } = useSearch(keywords, filtersFromParams, !interpreting)
+  const { results, loading, error, totalResults, suggestion, hasMore, loadingMore, loadMore } = useSearch(
+    keywords,
+    filtersFromParams,
+    !interpreting,
+  )
 
   // Search again for the suggested spelling, keeping the filters.
   const searchSuggestion = () => {
@@ -119,12 +123,13 @@ function ResultsPage() {
     return [...portals, ...selected.filter((s) => !portals.includes(s))]
   }, [portals, editFilters.source])
 
+  // A new search selects its first result; loading more results keeps the
+  // dataset that is selected.
   useEffect(() => {
-    if (Array.isArray(results) && results.length > 0) {
-      setSelectedDataset(results[0])
-    } else {
-      setSelectedDataset(null)
-    }
+    setSelectedDataset((selected) => {
+      if (!Array.isArray(results) || results.length === 0) return null
+      return selected && results.includes(selected) ? selected : results[0]
+    })
   }, [results])
 
   const handleSearch = () => {
@@ -317,7 +322,15 @@ function ResultsPage() {
                 )}
               </p>
               <div className="min-h-0 flex-1">
-              <DatasetResults results={results} selectedDataset={selectedDataset} setSelectedDataset={setSelectedDataset} />
+              <DatasetResults
+                  results={results}
+                  selectedDataset={selectedDataset}
+                  setSelectedDataset={setSelectedDataset}
+                  totalResults={totalResults}
+                  hasMore={hasMore}
+                  loadingMore={loadingMore}
+                  onLoadMore={loadMore}
+                />
               </div>
             </div>
           )}
