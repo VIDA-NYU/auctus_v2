@@ -20,6 +20,8 @@ export default function DatasetResults({
   hasMore = false,
   loadingMore = false,
   onLoadMore,
+  highlightTypes,
+  onPickType,
 }) {
   const detailRef = useRef(null)
   const listRef = useRef(null)
@@ -60,7 +62,7 @@ export default function DatasetResults({
                 }}
                 className={`cursor-pointer p-3 ${selectedDataset === dataset ? 'bg-[#f7f3fb] ring-1 ring-[#64518c]/30' : 'hover:bg-[#faf7ff]'}`}
               >
-                <ResultSnippet dataset={dataset} />
+                <ResultSnippet dataset={dataset} highlightTypes={highlightTypes} />
               </div>
             ))}
           </div>
@@ -88,7 +90,7 @@ export default function DatasetResults({
 
       <aside className="min-h-0 w-full md:w-8/12 md:flex-1">
         <div ref={detailRef} className="relative h-full min-h-0 overflow-y-auto rounded-lg border border-slate-200 bg-white p-6">
-          <DatasetDetail dataset={selectedDataset} />
+          <DatasetDetail dataset={selectedDataset} highlightTypes={highlightTypes} onPickType={onPickType} />
         </div>
       </aside>
     </div>

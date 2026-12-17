@@ -8,12 +8,23 @@ import { KIND_ICONS } from './kindIcons'
  * globe spatial, …; hover for details). Shows the first `limit` columns with a
  * "+N more" / "Show fewer columns" toggle.
  *
+ * With `highlightTypes` (the semantic types searched for), the columns of those
+ * types come first, highlighted and labeled with their type.
+ *
  * @param {object} dataset - a search result (uses `profiler_metadata`)
  * @param {number} limit - columns shown while collapsed
  * @param {boolean} showHeading - add a "Columns (N)" heading
+ * @param {string[]} highlightTypes - semantic types whose columns to highlight
  */
-export default function ColumnList({ dataset, limit = 8, showHeading = false, className = '' }) {
-  const columns = useMemo(() => datasetColumns(dataset), [dataset])
+const NO_TYPES = []
+
+export default function ColumnList({ dataset, limit = 8, showHeading = false, highlightTypes = NO_TYPES, className = '' }) {
+  const columns = useMemo(() => {
+    const all = datasetColumns(dataset)
+    if (!highlightTypes.length) return all
+    const matched = (c) => c.stratyper_types?.some((t) => highlightTypes.includes(t))
+    return [...all.filter(matched), ...all.filter((c) => !matched(c))]
+  }, [dataset, highlightTypes])
   const [expanded, setExpanded] = useState(false)
 
   if (!columns.length) return null
@@ -32,15 +43,29 @@ export default function ColumnList({ dataset, limit = 8, showHeading = false, cl
       <ul className="flex flex-wrap items-center gap-1.5" aria-label="Columns">
         {shown.map((column, i) => {
           const Icon = KIND_ICONS[column.kind] || CircleHelp
+          const matchedTypes = highlightTypes.length
+            ? (column.stratyper_types || []).filter((t) => highlightTypes.includes(t))
+            : []
           return (
             <li
               key={`${column.name}-${i}`}
               title={columnTooltip(column)}
-              className="inline-flex max-w-[16rem] items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-xs text-slate-700"
+              className={`inline-flex max-w-[20rem] items-center gap-1 rounded-md border px-2 py-0.5 text-xs ${
+                matchedTypes.length
+                  ? 'border-[#64518c]/40 bg-[#f7f3fb] text-slate-900'
+                  : 'border-slate-200 bg-white text-slate-700'
+              }`}
             >
               <Icon className="h-3.5 w-3.5 shrink-0 text-[#64518c]" aria-hidden="true" />
               <span className="sr-only">{COLUMN_KINDS[column.kind]?.label}: </span>
               <span className="truncate">{column.name}</span>
+              {matchedTypes.length > 0 && (
+                <span className="shrink-0 font-medium text-[#56457a]">
+                  <span aria-hidden="true">· </span>
+                  <span className="sr-only">, semantic type </span>
+                  {matchedTypes.join(', ')}
+                </span>
+              )}
             </li>
           )
         })}

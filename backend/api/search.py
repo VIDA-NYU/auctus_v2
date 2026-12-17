@@ -299,9 +299,27 @@ def _suggestion(client, keywords, fields, filters):
 AGGREGATIONS = {
     "sources_count": {"terms": {"field": "domain"}},
     "types_count": {"terms": {"field": "types"}},
-    # The most common semantic types of columns, for the semantic type filter.
-    "semantic_types_count": {"terms": {"field": "stratyper_types", "size": 200}},
 }
+# The most common semantic types of columns, for the semantic type filter.
+SEMANTIC_TYPES_AGGREGATION = {"terms": {"field": "stratyper_types", "size": 200}}
+
+
+def _facets(semantic_filter: dict | None) -> dict:
+    """Aggregations for a search whose semantic type filter (if any) is a
+    post_filter: the semantic type counts leave it out, so picking a type keeps
+    the other types listed with their counts; the other counts apply it."""
+    if semantic_filter is None:
+        return {**AGGREGATIONS, "semantic_types_count": SEMANTIC_TYPES_AGGREGATION}
+    return {
+        "semantic_types_count": SEMANTIC_TYPES_AGGREGATION,
+        "with_semantic_filter": {"filter": semantic_filter, "aggs": AGGREGATIONS},
+    }
+
+
+def _flat_facets(aggregations: dict) -> dict:
+    """The aggregations of _facets() as sources_count, types_count, semantic_types_count."""
+    nested = aggregations.pop("with_semantic_filter", None) or {}
+    return {**aggregations, **{name: nested[name] for name in AGGREGATIONS if name in nested}}
 
 
 def _clean_result(src: dict) -> dict:
@@ -360,7 +378,8 @@ async def search(req: SearchQueryRequest):
               (found by the semantic part).
             - `aggregations`: facet counts for `sources_count`, `types_count` and
               `semantic_types_count` (the 200 most common) over all matching
-              datasets.
+              datasets. `semantic_types_count` leaves out the `semantic_types`
+              filter, so the other types stay listed when one is picked.
             - `suggestion`: with keywords and no results, a corrected spelling
               that finds datasets ("crme" -> "crime"), else null.
 
@@ -389,9 +408,10 @@ async def search(req: SearchQueryRequest):
     elif req.types:
         filter_clauses.append({"term": {"types": {"value": req.types}}})
 
+    # Kept apart from the other filters: applied as a post_filter for the totals
+    # and pages (see _facets), and with them to find the candidates.
     semantic_type_values = [item for item in (req.semantic_types or []) if item]
-    if semantic_type_values:
-        filter_clauses.append({"terms": {"stratyper_types": semantic_type_values}})
+    semantic_filter = {"terms": {"stratyper_types": semantic_type_values}} if semantic_type_values else None
 
     # Temporal overlap: ensure dataset window overlaps requested window
     if req.temporal_start:
@@ -429,8 +449,10 @@ async def search(req: SearchQueryRequest):
         body = {
             "query": {"bool": {"filter": filter_clauses}},
             "_source": {"excludes": SOURCE_EXCLUDES},
-            "aggs": AGGREGATIONS,
+            "aggs": _facets(semantic_filter),
         }
+        if semantic_filter:
+            body["post_filter"] = semantic_filter
         try:
             resp = client.search(index=AUCTUS_INDEX_NAME, body=body, size=req.limit, from_=req.offset)
         except Exception as exc:
@@ -438,7 +460,12 @@ async def search(req: SearchQueryRequest):
         total = resp.get("hits", {}).get("total")
         total_count = total.get("value", 0) if isinstance(total, dict) else int(total or 0)
         results = [_clean_result(h.get("_source", {})) for h in resp.get("hits", {}).get("hits", [])]
-        return {"total": total_count, "results": results, "aggregations": resp.get("aggregations", {}), "suggestion": None}
+        return {
+            "total": total_count,
+            "results": results,
+            "aggregations": _flat_facets(resp.get("aggregations", {})),
+            "suggestion": None,
+        }
 
     try:
         keyword_fields = description_fields_for(req.description_source) + KEYWORD_EXTRA_FIELDS
@@ -447,9 +474,10 @@ async def search(req: SearchQueryRequest):
         raise HTTPException(status_code=400, detail=str(exc))
 
     candidates = max(CANDIDATES, req.offset + req.limit)
+    all_filters = filter_clauses + ([semantic_filter] if semantic_filter else [])
     try:
-        keyword = _keyword_candidates(client, keywords, keyword_fields, filter_clauses, candidates)
-        semantic = _semantic_candidates(client, build_query_vector(keywords), filter_clauses, candidates)
+        keyword = _keyword_candidates(client, keywords, keyword_fields, all_filters, candidates)
+        semantic = _semantic_candidates(client, build_query_vector(keywords), all_filters, candidates)
         ranked = _combine(keyword, semantic)
 
         # Total and facets over every match, not only the candidates: datasets
@@ -464,10 +492,10 @@ async def search(req: SearchQueryRequest):
                 "minimum_should_match": 1,
             }
         }
-        counts = client.search(
-            index=AUCTUS_INDEX_NAME,
-            body={"size": 0, "track_total_hits": True, "query": match_query, "aggs": AGGREGATIONS},
-        )
+        count_body = {"size": 0, "track_total_hits": True, "query": match_query, "aggs": _facets(semantic_filter)}
+        if semantic_filter:
+            count_body["post_filter"] = semantic_filter
+        counts = client.search(index=AUCTUS_INDEX_NAME, body=count_body)
     except HTTPException:
         raise
     except Exception as exc:
@@ -481,13 +509,13 @@ async def search(req: SearchQueryRequest):
     suggestion = None
     if total_count == 0:
         try:
-            suggestion = _suggestion(client, keywords, keyword_fields, filter_clauses)
+            suggestion = _suggestion(client, keywords, keyword_fields, all_filters)
         except Exception:
             suggestion = None  # a missing suggestion shouldn't fail the search
 
     return {
         "total": total_count,
         "results": results,
-        "aggregations": counts.get("aggregations", {}),
+        "aggregations": _flat_facets(counts.get("aggregations", {})),
         "suggestion": suggestion,
     }

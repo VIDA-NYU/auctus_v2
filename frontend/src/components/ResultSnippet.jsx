@@ -5,11 +5,14 @@ import ColumnList from './ColumnList'
 import DataTypeTags from './DataTypeTags'
 import { datasetSize, datasetSizeTooltip } from '../utils/format'
 
+const NO_TYPES = []
+
 /**
  * ResultSnippet displays a single dataset result.
  * @param {object} dataset - The dataset object from the API
+ * @param {string[]} highlightTypes - semantic types searched for: their columns are shown first
  */
-export function ResultSnippet({ dataset }) {
+export function ResultSnippet({ dataset, highlightTypes = NO_TYPES }) {
   const {
     title = 'Untitled Dataset',
     description = 'No description available',
@@ -79,7 +82,7 @@ export function ResultSnippet({ dataset }) {
         </button>
       )}
       <DataTypeTags dataset={dataset} className="mt-3" />
-      <ColumnList dataset={dataset} limit={6} className="mt-3" />
+      <ColumnList dataset={dataset} limit={6} highlightTypes={highlightTypes} className="mt-3" />
     </article>
   )
 }

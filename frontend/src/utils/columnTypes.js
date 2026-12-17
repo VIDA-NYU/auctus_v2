@@ -61,11 +61,14 @@ export function columnTooltip(column) {
   const kind = COLUMN_KINDS[column.kind]?.label || 'Column'
   const types = [column.structural_type, ...(column.semantic_types || [])].filter(Boolean).map(typeName)
   const unique = [...new Set(types)]
-  return unique.length ? `${column.name}\n${kind} (${unique.join(', ')})` : `${column.name}\n${kind}`
+  const text = unique.length ? `${column.name}\n${kind} (${unique.join(', ')})` : `${column.name}\n${kind}`
+  const semantic = column.stratyper_types || []
+  return semantic.length ? `${text}\nSemantic type: ${semantic.join(', ')}` : text
 }
 
 /**
- * A dataset's columns as `{ name, kind, structural_type, semantic_types }`.
+ * A dataset's columns as `{ name, kind, structural_type, semantic_types,
+ * stratyper_types }` (`stratyper_types`: semantic types from StraTyper).
  * Uses the profile's columns; when profiling failed, falls back to the column
  * names in `attribute_keywords` (which then holds just the portal's headers),
  * with kind "unknown".
@@ -81,6 +84,7 @@ export function datasetColumns(dataset) {
       kind: columnKind(c),
       structural_type: c.structural_type,
       semantic_types: c.semantic_types,
+      stratyper_types: Array.isArray(c.stratyper_types) ? c.stratyper_types : [],
     }))
   }
 

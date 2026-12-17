@@ -6,6 +6,7 @@ import { usePortals } from '../hooks/usePortals'
 import { ResultSnippet } from '../components/ResultSnippet'
 import SearchBar from '../components/ui/SearchBar'
 import FilterDropdown from '../components/ui/FilterDropdown'
+import SemanticTypeFilter from '../components/SemanticTypeFilter'
 import BBoxPickerMap from '../components/BBoxPickerMap'
 import DatasetResults from '../components/DatasetResults'
 import SourceFilter from '../components/SourceFilter'
@@ -24,6 +25,7 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 const FILTER_CATEGORIES = [
   { id: 'source', label: 'Source' },
   { id: 'dataType', label: 'Data Types' },
+  { id: 'semanticType', label: 'Semantic Types' },
   { id: 'date', label: 'Temporal' },
   { id: 'location', label: 'Spatial' },
 ]
@@ -37,6 +39,7 @@ function ResultsPage() {
   const [editFilters, setEditFilters] = useState({
     source: [],
     types: [],
+    semantic_types: [],
     temporal_start: '',
     temporal_end: '',
     bbox: null,
@@ -50,12 +53,14 @@ function ResultsPage() {
     const f = {}
     const sources = searchParams.getAll('source')
     const types = searchParams.getAll('types')
+    const semanticTypes = searchParams.getAll('semantic_types')
     const temporalStart = searchParams.get('temporal_start')
     const temporalEnd = searchParams.get('temporal_end')
     const bboxStr = searchParams.get('bbox')
 
     if (sources && sources.length > 0) f.source = sources
     if (types && types.length > 0) f.types = types
+    if (semanticTypes.length > 0) f.semantic_types = semanticTypes
     if (temporalStart) f.temporal_start = temporalStart
     if (temporalEnd) f.temporal_end = temporalEnd
     if (bboxStr) {
@@ -72,6 +77,7 @@ function ResultsPage() {
     setEditFilters({
       source: filtersFromParams.source || [],
       types: filtersFromParams.types || [],
+      semantic_types: filtersFromParams.semantic_types || [],
       temporal_start: filtersFromParams.temporal_start || '',
       temporal_end: filtersFromParams.temporal_end || '',
       bbox: filtersFromParams.bbox || null,
@@ -98,7 +104,7 @@ function ResultsPage() {
     }
   }, [searchParams, setSearchParams])
 
-  const { results, loading, error, totalResults, suggestion, hasMore, loadingMore, loadMore } = useSearch(
+  const { results, loading, error, totalResults, suggestion, aggregations, hasMore, loadingMore, loadMore } = useSearch(
     keywords,
     filtersFromParams,
     !interpreting,
@@ -147,6 +153,9 @@ function ResultsPage() {
     if (Array.isArray(editFilters.types) && editFilters.types.length > 0) {
       editFilters.types.forEach((t) => params.append('types', t))
     }
+    if (Array.isArray(editFilters.semantic_types) && editFilters.semantic_types.length > 0) {
+      editFilters.semantic_types.forEach((t) => params.append('semantic_types', t))
+    }
     if (editFilters.temporal_start) params.set('temporal_start', editFilters.temporal_start)
     if (editFilters.temporal_end) params.set('temporal_end', editFilters.temporal_end)
     if (editFilters.bbox) params.set('bbox', editFilters.bbox.join(','))
@@ -160,6 +169,8 @@ function ResultsPage() {
         return Array.isArray(editFilters.source) ? editFilters.source.length : 0
       case 'dataType':
         return Array.isArray(editFilters.types) ? editFilters.types.length : 0
+      case 'semanticType':
+        return Array.isArray(editFilters.semantic_types) ? editFilters.semantic_types.length : 0
       case 'date':
         return (editFilters.temporal_start ? 1 : 0) + (editFilters.temporal_end ? 1 : 0)
       case 'location':
@@ -171,6 +182,14 @@ function ResultsPage() {
 
   const updateEditFilter = (key, value) => {
     setEditFilters((s) => ({ ...s, [key]: value }))
+  }
+
+  // Add a semantic type to the current search's filters (from the dataset panel).
+  const addSemanticType = (type) => {
+    if (searchParams.getAll('semantic_types').includes(type)) return
+    const params = new URLSearchParams(searchParams)
+    params.append('semantic_types', type)
+    setSearchParams(params)
   }
 
   const toggleFilter = (id) => {
@@ -232,6 +251,14 @@ function ResultsPage() {
                       </label>
                     ))}
                   </div>
+                )}
+
+                {id === 'semanticType' && (
+                  <SemanticTypeFilter
+                    options={aggregations?.semantic_types_count?.buckets || []}
+                    selected={editFilters.semantic_types}
+                    onChange={(arr) => updateEditFilter('semantic_types', arr)}
+                  />
                 )}
 
                 {id === 'date' && (
@@ -330,6 +357,8 @@ function ResultsPage() {
                   hasMore={hasMore}
                   loadingMore={loadingMore}
                   onLoadMore={loadMore}
+                  highlightTypes={filtersFromParams.semantic_types}
+                  onPickType={addSemanticType}
                 />
               </div>
             </div>
