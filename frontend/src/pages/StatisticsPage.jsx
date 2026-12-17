@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { ExternalLink, RefreshCw } from 'lucide-react'
 import HeaderMenu, { CORNER_CLASSES } from '../components/ui/HeaderMenu'
 import DataTypeTags from '../components/DataTypeTags'
+import SizeChart from '../components/SizeChart'
 import { timeAgo } from '../utils/format'
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
@@ -84,6 +85,7 @@ function StatisticsPage() {
   const [datasets, setDatasets] = useState([])
   const [total, setTotal] = useState(0)
   const [portals, setPortals] = useState([])
+  const [sizes, setSizes] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 
@@ -92,6 +94,7 @@ function StatisticsPage() {
   const apply = useCallback((offset, payload) => {
     setTotal(payload.total || 0)
     setPortals(payload.portals || [])
+    if (payload.sizes) setSizes(payload.sizes)
     setDatasets((current) => (offset === 0 ? payload.datasets || [] : [...current, ...(payload.datasets || [])]))
     setError(null)
     setLoading(false)
@@ -138,9 +141,9 @@ function StatisticsPage() {
       <div className="mx-auto max-w-5xl px-6 py-8">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-semibold text-slate-900">Latest indexed datasets</h1>
+            <h1 className="text-2xl font-semibold text-slate-900">Dataset statistics</h1>
             <p className="mt-1 text-sm text-slate-600">
-              The datasets most recently added to Auctus or updated after they changed at the source.
+              What Auctus has indexed: how many datasets, how big they are, and the latest added or updated.
             </p>
           </div>
           <button
@@ -168,6 +171,31 @@ function StatisticsPage() {
             </div>
           ))}
         </section>
+
+        {sizes && (
+          <section className="mt-8" aria-labelledby="sizes-heading">
+            <h2 id="sizes-heading" className="text-lg font-semibold text-slate-900">
+              Dataset sizes
+            </h2>
+            <p className="mt-1 text-sm text-slate-600">
+              How many datasets have each number of rows and of columns, and each size.
+            </p>
+            <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              <SizeChart title="Rows per dataset" unit="rows" sizes={sizes.rows} />
+              <SizeChart title="Columns per dataset" unit="columns" sizes={sizes.columns} wholeNumbers />
+              {sizes.bytes && (
+                <SizeChart title="Size per dataset" sizes={sizes.bytes} bytes className="md:col-span-2 lg:col-span-1" />
+              )}
+            </div>
+          </section>
+        )}
+
+        <div className="mt-8">
+          <h2 className="text-lg font-semibold text-slate-900">Latest indexed datasets</h2>
+          <p className="mt-1 text-sm text-slate-600">
+            The datasets most recently added to Auctus or updated after they changed at the source.
+          </p>
+        </div>
 
         {error && (
           <div className="mt-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-900">{error}</div>
