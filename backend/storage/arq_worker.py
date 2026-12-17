@@ -18,6 +18,7 @@ from arq.connections import RedisSettings
 
 from crawlers.socrata.transformer import SourceUnavailableError, build_validation_record
 from storage.minio_client import get_storage_client, upload_heavy_profile
+from column_types import apply_latest_column_types
 from storage.opensearch_client import AUCTUS_INDEX_NAME, EMBEDDING_MODEL_NAME, get_client
 from dataset_size import apply_size_fields
 from providers import add_dataset_links, get_provider
@@ -485,6 +486,9 @@ async def process_dataset_task(ctx: dict[str, Any], dataset_meta: dict[str, Any]
         search_payload = isolate_search_payload(full_metadata_record)
         search_payload = attach_embedding(search_payload, model=embedding_model)
         apply_socrata_timestamp(search_payload, socrata_updated_at)
+        # The semantic types of the latest StraTyper run (see column_types.py), so
+        # a dataset indexed again keeps them. Best effort.
+        apply_latest_column_types(search_payload, storage_client)
 
         LOGGER.info("Indexing trimmed search document into OpenSearch for dataset %s", routing_key)
         os_client.index(

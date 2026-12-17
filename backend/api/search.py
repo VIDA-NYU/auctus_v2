@@ -48,6 +48,9 @@ class SearchQueryRequest(BaseModel):
     keywords: Optional[str] = None
     source: Optional[List[str]] = None
     types: Optional[List[str]] = None
+    # Semantic types of columns (StraTyper, see column_types.py): datasets with a
+    # column of any of these types.
+    semantic_types: Optional[List[str]] = None
     temporal_start: Optional[str] = None
     temporal_end: Optional[str] = None
     bbox: Optional[List[float]] = None  # [min_lon, min_lat, max_lon, max_lat]
@@ -296,6 +299,8 @@ def _suggestion(client, keywords, fields, filters):
 AGGREGATIONS = {
     "sources_count": {"terms": {"field": "domain"}},
     "types_count": {"terms": {"field": "types"}},
+    # The most common semantic types of columns, for the semantic type filter.
+    "semantic_types_count": {"terms": {"field": "stratyper_types", "size": 200}},
 }
 
 
@@ -338,6 +343,8 @@ async def search(req: SearchQueryRequest):
             - `keywords`: optional free-text to match and vectorize
             - `source`: optional list or single source/domain
             - `types`: optional list or single type
+            - `semantic_types`: optional list of semantic types of columns
+              (StraTyper); datasets with a column of any of them
             - `temporal_start` / `temporal_end`: ISO date strings to filter temporal coverage
             - `bbox`: bounding box [min_lon, min_lat, max_lon, max_lat]. Matches
               datasets with sampled points in that area
@@ -351,8 +358,9 @@ async def search(req: SearchQueryRequest):
             - `results`: list of dataset source documents (without embeddings or plots).
               With keywords, each has `matched_by`: "keywords" and/or "meaning"
               (found by the semantic part).
-            - `aggregations`: facet counts for `sources_count` and `types_count`
-              over all matching datasets.
+            - `aggregations`: facet counts for `sources_count`, `types_count` and
+              `semantic_types_count` (the 200 most common) over all matching
+              datasets.
             - `suggestion`: with keywords and no results, a corrected spelling
               that finds datasets ("crme" -> "crime"), else null.
 
@@ -380,6 +388,10 @@ async def search(req: SearchQueryRequest):
             filter_clauses.append({"terms": {"types": type_values}})
     elif req.types:
         filter_clauses.append({"term": {"types": {"value": req.types}}})
+
+    semantic_type_values = [item for item in (req.semantic_types or []) if item]
+    if semantic_type_values:
+        filter_clauses.append({"terms": {"stratyper_types": semantic_type_values}})
 
     # Temporal overlap: ensure dataset window overlaps requested window
     if req.temporal_start:

@@ -101,6 +101,17 @@ PROFILE_MODE_FIELD_MAPPINGS = {
     "profile_mode": {"type": "keyword"},
 }
 
+# Semantic types of columns from StraTyper (see column_types.py): per column, and
+# all of a dataset's types (for the semantic type filter and its counts), with
+# the run they come from.
+STRATYPER_FIELD_MAPPINGS = {
+    "stratyper_types": {"type": "keyword"},
+    "stratyper_run": {"type": "keyword"},
+}
+STRATYPER_COLUMN_FIELD_MAPPINGS = {
+    "stratyper_types": {"type": "keyword"},
+}
+
 # The single source of truth for the auctus_catalog_master index mapping.
 # Every index-creation path (init_db here, storage/initialize_os.py) MUST use
 # this dict rather than keeping its own copy: the codebase used to carry two
@@ -152,6 +163,7 @@ DATASETS_MAPPING = {
             **SIZE_FIELD_MAPPINGS,
             **INDEXING_TIME_FIELD_MAPPINGS,
             **PROFILE_MODE_FIELD_MAPPINGS,
+            **STRATYPER_FIELD_MAPPINGS,
             "socrata_updated_at": {
                 "type": "date",
                 "format": "strict_date_optional_time||yyyy-MM-dd",
@@ -205,6 +217,7 @@ DATASETS_MAPPING = {
                             "name": {"type": "text", "fields": {"raw": {"type": "keyword"}}},
                             "structural_type": {"type": "keyword"},
                             "semantic_types": {"type": "keyword"},
+                            **STRATYPER_COLUMN_FIELD_MAPPINGS,
                             "mean": {"type": "float"},
                             "stddev": {"type": "float"},
                             "plot": {"type": "object", "enabled": False},
@@ -395,6 +408,26 @@ def init_db():
             except Exception as exc:
                 logger.warning(
                     "Could not add the indexed_at/first_indexed_at/profile_mode fields to the %s mapping: %s",
+                    AUCTUS_INDEX_NAME,
+                    exc,
+                )
+            try:
+                client.indices.put_mapping(
+                    index=AUCTUS_INDEX_NAME,
+                    body={
+                        "properties": {
+                            **STRATYPER_FIELD_MAPPINGS,
+                            "profiler_metadata": {
+                                "properties": {
+                                    "columns": {"type": "nested", "properties": STRATYPER_COLUMN_FIELD_MAPPINGS},
+                                },
+                            },
+                        }
+                    },
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Could not add the StraTyper semantic type fields to the %s mapping: %s",
                     AUCTUS_INDEX_NAME,
                     exc,
                 )
