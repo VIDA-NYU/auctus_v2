@@ -41,6 +41,19 @@ These choose which copy of the catalog is read and written. See
 | `COLUMN_TYPES_BUCKET_NAME` | `auctus-column-types` | MinIO bucket of StraTyper runs (semantic types of columns; see [Architecture](architecture.md#6-semantic-types-of-columns-stratyper)) |
 | `AUCTUS_PORTALS_INDEX_NAME` | `auctus_portals_metadata` | OpenSearch index of portal summaries |
 
+### Semantic types (StraTyper)
+
+Read by `backend/run_stratyper.py` (see [Architecture](architecture.md#6-semantic-types-of-columns-stratyper)).
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `STRATYPER_PROVIDER` | `portkey` | LLM provider: `portkey`, `ollama`, `openai` or `openrouter` |
+| `STRATYPER_MODEL` | `@vertexai/gemini-2.5-flash` | LLM model (its own setting, not `AUTODDG_MODEL`) |
+| `STRATYPER_LLM_OPTIONS` | with `portkey`: `{"thinking": {"type": "enabled", "budget_tokens": 0}}` | Extra options for each LLM request (JSON). The default turns off Gemini's "thinking": the same short answers, 2–5 times faster |
+| `STRATYPER_THRESHOLD` | `0.75` | How similar columns must be (by name and by values, 0–1) to be grouped and get the same type; higher is stricter |
+| `STRATYPER_MIN_CLUSTER_SIZE` | `2` | Columns a group needs to get a type |
+| `STRATYPER_WORK_DIR` | `/tmp/stratyper` | Folder for the samples and StraTyper's intermediate results |
+
 ### Search and API
 
 | Variable | Default | Purpose |
