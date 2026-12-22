@@ -74,6 +74,14 @@ An external, LLM-backed description service invoked *by the ARQ worker* during i
 
 Intermediate context (`autoddg_topic`, `autoddg_semantic_profile`) is persisted alongside. The integration is fully guarded: a missing `PORTKEY_API_KEY`, an uninstalled package, or any per-step failure degrades gracefully and never blocks ingestion. Configuration lives in `backend/.env` (`PORTKEY_API_KEY`, optional `PORTKEY_BASE_URL` / `AUTODDG_MODEL`).
 
+### 6. Semantic types of columns (StraTyper)
+[StraTyper](https://pypi.org/project/stratyper/) gives columns semantic types such as "Borough" or "BBL", so datasets can be found by what their columns contain. It looks at a whole collection at once: it groups similar columns across datasets, names a type for each group with an LLM, then labels the other columns with those types. So it runs as a batch over the catalog, not per dataset during ingestion.
+
+*   **Runs.** A run's result is stored in MinIO (`COLUMN_TYPES_BUCKET_NAME`, `runs/<run_id>.json`), and `latest.json` is the run in use. `backend/apply_column_types.py` stores a run (`--import`) and applies it to every dataset of the index.
+*   **In the index.** Each column has `stratyper_types`; each dataset has `stratyper_types` (all its columns' types, for the search filter `semantic_types` and the facet `semantic_types_count`) and `stratyper_run`.
+*   **One run at a time.** StraTyper names the types anew on each run, so a run replaces the previous one everywhere: datasets it has no types for lose their old ones.
+*   **Ingestion.** The worker adds the latest run's types to each dataset it indexes, so a dataset indexed again keeps its types. Datasets new since the run get types at the next run.
+
 ---
 
 ## 🔄 The End-to-End Data Lifecycle

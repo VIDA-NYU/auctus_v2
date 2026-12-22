@@ -11,8 +11,9 @@ const PAGE_SIZE = 20
  * @param {string} query - The search query
  * @param {object} filters - Optional filter object
  * @param {boolean} enabled - false to hold the search (e.g. while the query is being interpreted)
- * @returns {object} { results, loading, error, totalResults, suggestion, hasMore, loadingMore, loadMore }
+ * @returns {object} { results, loading, error, totalResults, suggestion, aggregations, hasMore, loadingMore, loadMore }
  *   `suggestion`: a corrected spelling of the query when nothing was found, or null.
+ *   `aggregations`: counts over all matching datasets (e.g. `semantic_types_count`).
  *   `loadMore()`: append the next page of results; `hasMore` tells whether there is one.
  */
 export function useSearch(query, filters = {}, enabled = true) {
@@ -22,6 +23,7 @@ export function useSearch(query, filters = {}, enabled = true) {
   const [error, setError] = useState(null)
   const [totalResults, setTotalResults] = useState(0)
   const [suggestion, setSuggestion] = useState(null)
+  const [aggregations, setAggregations] = useState({})
   const [hasMore, setHasMore] = useState(false)
   // The current search's payload (without offset), so loadMore() asks for the
   // same search; and a counter so a response to an older search is ignored.
@@ -36,15 +38,17 @@ export function useSearch(query, filters = {}, enabled = true) {
     const hasQuery = query && query.trim() !== ''
     const hasSources = Array.isArray(filters.source) && filters.source.length > 0
     const hasTypes = Array.isArray(filters.types) && filters.types.length > 0
+    const hasSemanticTypes = Array.isArray(filters.semantic_types) && filters.semantic_types.length > 0
     const hasTemporalStart = filters.temporal_start
     const hasTemporalEnd = filters.temporal_end
     const hasBbox = filters.bbox
 
-    if (!hasQuery && !hasSources && !hasTypes && !hasTemporalStart && !hasTemporalEnd && !hasBbox) {
+    if (!hasQuery && !hasSources && !hasTypes && !hasSemanticTypes && !hasTemporalStart && !hasTemporalEnd && !hasBbox) {
       searchRef.current = null
       setResults([])
       setTotalResults(0)
       setSuggestion(null)
+      setAggregations({})
       setHasMore(false)
       setError(null)
       return
@@ -54,6 +58,7 @@ export function useSearch(query, filters = {}, enabled = true) {
       keywords: query.trim(),
       source: filters.source || null,
       types: filters.types || null,
+      semantic_types: filters.semantic_types || null,
       temporal_start: filters.temporal_start || null,
       temporal_end: filters.temporal_end || null,
       bbox: filters.bbox || null,
@@ -74,6 +79,7 @@ export function useSearch(query, filters = {}, enabled = true) {
         setResults(page)
         setTotalResults(total)
         setSuggestion(response.data.suggestion || null)
+        setAggregations(response.data.aggregations || {})
         setHasMore(page.length === PAGE_SIZE && page.length < total)
       } catch (err) {
         if (searchId !== searchIdRef.current) return
@@ -86,6 +92,7 @@ export function useSearch(query, filters = {}, enabled = true) {
         setResults([])
         setTotalResults(0)
         setSuggestion(null)
+        setAggregations({})
         setHasMore(false)
       } finally {
         if (searchId === searchIdRef.current) setLoading(false)
@@ -117,5 +124,5 @@ export function useSearch(query, filters = {}, enabled = true) {
     }
   }, [loading, loadingMore, hasMore, results, totalResults])
 
-  return { results, loading, error, totalResults, suggestion, hasMore, loadingMore, loadMore }
+  return { results, loading, error, totalResults, suggestion, aggregations, hasMore, loadingMore, loadMore }
 }

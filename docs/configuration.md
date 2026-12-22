@@ -38,6 +38,7 @@ These choose which copy of the catalog is read and written. See
 |---|---|---|
 | `AUCTUS_INDEX_NAME` | `auctus_catalog_master` | OpenSearch index of search documents |
 | `PROFILE_BUCKET_NAME` | `auctus-dataset-profiles` | MinIO bucket of full profiles |
+| `COLUMN_TYPES_BUCKET_NAME` | `auctus-column-types` | MinIO bucket of StraTyper runs (semantic types of columns; see [Architecture](architecture.md#6-semantic-types-of-columns-stratyper)) |
 | `AUCTUS_PORTALS_INDEX_NAME` | `auctus_portals_metadata` | OpenSearch index of portal summaries |
 
 ### Search and API

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useDatasetProfile } from '../hooks/useDatasetProfile.js'
 import { Download, ExternalLink } from 'lucide-react'
 import DatasetDescription from './DatasetDescription'
@@ -10,7 +11,52 @@ import { datasetSize, datasetSizeTooltip, datasetUpdated } from '../utils/format
 import { findSampleData, normalizeRows } from '../utils/sampleRows'
 import DataProfileView from './profile/DataProfileView'
 
-export default function DatasetDetail({ dataset }) {
+const NO_TYPES = []
+
+/**
+ * The dataset's semantic types (StraTyper), each a link to the datasets with a
+ * column of that type; with `onPickType`, picking one calls it instead (e.g. to
+ * add it to the current search's filters). Types in `selectedTypes` are shown
+ * as selected.
+ */
+function SemanticTypes({ types, selectedTypes, onPickType }) {
+  const base = 'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium transition focus:outline-none focus:ring-2 focus:ring-[#64518c]'
+  const style = (type) =>
+    selectedTypes.includes(type)
+      ? `${base} border-[#64518c]/40 bg-[#f7f3fb] text-[#56457a]`
+      : `${base} border-slate-200 bg-white text-slate-700 hover:border-[#64518c]/40 hover:text-[#56457a]`
+  return (
+    <div>
+      <h3 className="mb-2 text-sm font-medium text-slate-800">Semantic types</h3>
+      <ul className="flex flex-wrap gap-1.5" aria-label="Semantic types">
+        {types.map((type) => (
+          <li key={type}>
+            {onPickType ? (
+              <button
+                type="button"
+                onClick={() => onPickType(type)}
+                className={style(type)}
+                title={`Show datasets with a column of type ${type}`}
+              >
+                {type}
+              </button>
+            ) : (
+              <Link
+                to={`/results?q=&semantic_types=${encodeURIComponent(type)}`}
+                className={style(type)}
+                title={`Show datasets with a column of type ${type}`}
+              >
+                {type}
+              </Link>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+export default function DatasetDetail({ dataset, highlightTypes = NO_TYPES, onPickType }) {
   const datasetId = dataset?.id || dataset?.dataset_id || null
   const { profile, isLoadingProfile, profileError } = useDatasetProfile(datasetId)
   // Portal or AutoDDG description; kept while browsing other datasets.
@@ -104,7 +150,11 @@ export default function DatasetDetail({ dataset }) {
         </div>
       )}
 
-      <ColumnList key={datasetId} dataset={dataset} limit={12} showHeading />
+      {Array.isArray(dataset.stratyper_types) && dataset.stratyper_types.length > 0 && (
+        <SemanticTypes types={dataset.stratyper_types} selectedTypes={highlightTypes} onPickType={onPickType} />
+      )}
+
+      <ColumnList key={datasetId} dataset={dataset} limit={12} showHeading highlightTypes={highlightTypes} />
 
       {rowCount !== null && (
         <h3 className="text-sm font-medium text-slate-800">
