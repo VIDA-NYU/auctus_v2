@@ -75,6 +75,17 @@ FROM base AS worker
 # means the worker never needs root or network access to PyPI at runtime.
 RUN pip install --no-cache-dir autoddg==0.2.0
 
+# StraTyper: the semantic types of columns, run as a batch over the catalog by
+# run_stratyper.py (the "stratyper" Kubernetes Job uses this image). Installed
+# here for the same reasons as AutoDDG. Without its dependency list
+# (--no-deps): stratyper 0.1.0 caps openai and pandas below 3, a precaution
+# from its packaging, while this image has openai 3 (via AutoDDG) and pandas 3;
+# downgrading them would change AutoDDG's environment. Everything else it needs
+# is already installed (torch, sentence-transformers, nltk, portkey-ai, ...)
+# except json-repair.
+RUN pip install --no-cache-dir --no-deps stratyper==0.1.0 \
+    && pip install --no-cache-dir "json-repair>=0.25"
+
 # atlas-profiler's geo classifier downloads its model (from nyu.box.com) on first
 # use when the package's bundled profiler/model/ folder is empty. Download it into
 # that folder at build time so the worker never fetches it at runtime; GeoClassifier
