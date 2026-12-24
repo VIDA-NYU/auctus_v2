@@ -91,6 +91,7 @@ first (`docker stop auctus-frontend`), then run `npm install && npm run dev` in
 | Full local setup | [Installation & Setup](https://vida-nyu.github.io/auctus_v2/installation/) |
 | Environment variables and pipeline settings | [Configuration](https://vida-nyu.github.io/auctus_v2/configuration/) |
 | Images, CI and the HSRN deployment | [Deployment](https://vida-nyu.github.io/auctus_v2/deployment/) |
+| Running it with a copy of the live catalog, deploying a change yourself, cluster access | [Contributing](https://vida-nyu.github.io/auctus_v2/contributing/) |
 | Trying new profiles or descriptions on the live site | [Catalog Versions](https://vida-nyu.github.io/auctus_v2/catalog-versions/) |
 | Search API request/response format and query logic | [backend/README.md](backend/README.md) |
 

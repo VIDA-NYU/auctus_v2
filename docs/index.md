@@ -19,6 +19,7 @@ Use the top navigation bar or the sidebar menus to explore the system layout:
 * **[Installation & Local Setup](installation.md):** Running Auctus v2 locally with Docker Compose, either fully containerized or with the backend on your machine, and ingesting real data.
 * **[Configuration](configuration.md):** Every environment variable and pipeline setting, with defaults.
 * **[Deployment (HSRN)](deployment.md):** How images are built and published, and how the HSRN deployment at [auctus-v2.users.hsrn.nyu.edu](https://auctus-v2.users.hsrn.nyu.edu) is updated.
+* **[Contributing](contributing.md):** Running Auctus v2 locally with a copy of the live catalog, and deploying your change to the cluster yourself, including how to get access to the cluster.
 * **[Catalog Versions](catalog-versions.md):** Uploading profiles and descriptions from an improved profiler or AutoDDG, and showing them on the site without re-ingesting.
 * **Reference:** the [Search](api/search.md), [Portals](api/portals.md) and [Datasets](api/datasets.md) APIs, and the [profiler metadata fields](profiler-metadata.md).
 
