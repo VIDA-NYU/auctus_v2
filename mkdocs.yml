@@ -35,6 +35,7 @@ nav:
   - Configuration: configuration.md
   - Providers: providers.md
   - Deployment (HSRN): deployment.md
+  - Contributing: contributing.md
   - Catalog Versions: catalog-versions.md
   - Reference:
       - Search API: api/search.md
