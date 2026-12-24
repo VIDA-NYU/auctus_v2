@@ -300,8 +300,10 @@ AGGREGATIONS = {
     "sources_count": {"terms": {"field": "domain"}},
     "types_count": {"terms": {"field": "types"}},
 }
-# The most common semantic types of columns, for the semantic type filter.
-SEMANTIC_TYPES_AGGREGATION = {"terms": {"field": "stratyper_types", "size": 200}}
+# The semantic types of columns, for the semantic type filter: all of them (a
+# run has about a thousand for the whole catalog), most common first. The size
+# is only a safeguard against a run with far more types than that.
+SEMANTIC_TYPES_AGGREGATION = {"terms": {"field": "stratyper_types", "size": 5000}}
 
 
 def _facets(semantic_filter: dict | None) -> dict:
