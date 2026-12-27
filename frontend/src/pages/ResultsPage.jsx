@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import axios from 'axios'
 import { useSearch } from '../hooks/useSearch'
+import { usePageTitle } from '../hooks/usePageTitle'
 import { usePortals } from '../hooks/usePortals'
 import { ResultSnippet } from '../components/ResultSnippet'
 import SearchBar from '../components/ui/SearchBar'
@@ -11,6 +12,7 @@ import BBoxPickerMap from '../components/BBoxPickerMap'
 import DatasetResults from '../components/DatasetResults'
 import SourceFilter from '../components/SourceFilter'
 import QueryInterpretation from '../components/QueryInterpretation'
+import SearchProgress from '../components/SearchProgress'
 import HeaderMenu, { CORNER_CLASSES } from '../components/ui/HeaderMenu'
 import {
   carryInterpretation,
@@ -32,8 +34,13 @@ const FILTER_CATEGORIES = [
 
 const TYPE_OPTIONS = ['spatial', 'numerical', 'temporal', 'categorical']
 
+// The query usually takes under a second to interpret, but the first request
+// after a quiet period can stall; past this, search the words as typed.
+const INTERPRET_TIMEOUT_MS = 5000
+
 function ResultsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
+  const location = useLocation()
   const [openDropdown, setOpenDropdown] = useState(null)
   const [editKeywords, setEditKeywords] = useState('')
   const [editFilters, setEditFilters] = useState({
@@ -44,12 +51,24 @@ function ResultsPage() {
     temporal_end: '',
     bbox: null,
   })
-  const [selectedDataset, setSelectedDataset] = useState(null)
+  // A dataset from the URL that isn't among the loaded results: { id, dataset } or { id, missing }.
+  const [linked, setLinked] = useState(null)
   const portals = usePortals()
 
   const query = useMemo(() => searchParams.get('q') || '', [searchParams])
+  usePageTitle(query || 'Search')
+
+  // The selected dataset is in the URL too, but isn't part of the search:
+  // selecting one must not search again.
+  const datasetId = searchParams.get('dataset')
+  const searchKey = useMemo(() => {
+    const params = new URLSearchParams(searchParams)
+    params.delete('dataset')
+    return params.toString()
+  }, [searchParams])
 
   const filtersFromParams = useMemo(() => {
+    const searchParams = new URLSearchParams(searchKey)
     const f = {}
     const sources = searchParams.getAll('source')
     const types = searchParams.getAll('types')
@@ -70,7 +89,7 @@ function ResultsPage() {
       }
     }
     return f
-  }, [searchParams.toString()])
+  }, [searchKey])
 
   useEffect(() => {
     setEditKeywords(query)
@@ -93,7 +112,7 @@ function ResultsPage() {
     if (!needsInterpretation(searchParams)) return undefined
     let cancelled = false
     axios
-      .post(`${API_BASE_URL}/api/v1/interpret`, { query: searchParams.get('q') })
+      .post(`${API_BASE_URL}/api/v1/interpret`, { query: searchParams.get('q') }, { timeout: INTERPRET_TIMEOUT_MS })
       .then((response) => response.data)
       .catch(() => null) // search the query as typed
       .then((result) => {
@@ -118,6 +137,7 @@ function ResultsPage() {
     params.delete('topic')
     params.delete('auto')
     params.delete('place')
+    params.delete('dataset')
     params.set('exact', '1')
     setSearchParams(params)
   }
@@ -129,39 +149,52 @@ function ResultsPage() {
     return [...portals, ...selected.filter((s) => !portals.includes(s))]
   }, [portals, editFilters.source])
 
-  // A new search selects its first result; loading more results keeps the
-  // dataset that is selected.
+  // The selected dataset is the one in the URL (?dataset=<id>), so reloading or
+  // sharing the page shows it again; without one, the first result. A new search
+  // drops it from the URL.
+  const inResults = datasetId ? results.find((r) => r.id === datasetId) : results[0]
+  const needsLinked = Boolean(datasetId) && !inResults && results.length > 0 && !loading
+  const linkedResult = linked?.id === datasetId ? linked : null
+  const selectedDataset = inResults || linkedResult?.dataset || (linkedResult?.missing ? results[0] : null) || null
+
   useEffect(() => {
-    setSelectedDataset((selected) => {
-      if (!Array.isArray(results) || results.length === 0) return null
-      return selected && results.includes(selected) ? selected : results[0]
-    })
-  }, [results])
-
-  const handleSearch = () => {
-    const params = new URLSearchParams()
-
-    if (editKeywords.trim()) {
-      params.set('q', editKeywords.trim())
-    } else {
-      params.set('q', '')
+    if (!needsLinked) return undefined
+    let cancelled = false
+    axios
+      .get(`${API_BASE_URL}/api/v1/datasets/${encodeURIComponent(datasetId)}`)
+      .then((response) => ({ id: datasetId, dataset: response.data }))
+      .catch(() => ({ id: datasetId, missing: true })) // show the first result
+      .then((result) => {
+        if (!cancelled) setLinked(result)
+      })
+    return () => {
+      cancelled = true
     }
+  }, [needsLinked, datasetId])
 
-    if (Array.isArray(editFilters.source) && editFilters.source.length > 0) {
-      editFilters.source.forEach((s) => params.append('source', s))
-    }
-    if (Array.isArray(editFilters.types) && editFilters.types.length > 0) {
-      editFilters.types.forEach((t) => params.append('types', t))
-    }
-    if (Array.isArray(editFilters.semantic_types) && editFilters.semantic_types.length > 0) {
-      editFilters.semantic_types.forEach((t) => params.append('semantic_types', t))
-    }
-    if (editFilters.temporal_start) params.set('temporal_start', editFilters.temporal_start)
-    if (editFilters.temporal_end) params.set('temporal_end', editFilters.temporal_end)
-    if (editFilters.bbox) params.set('bbox', editFilters.bbox.join(','))
-
-    setSearchParams(carryInterpretation(searchParams, params))
+  const selectDataset = (dataset) => {
+    const params = new URLSearchParams(searchParams)
+    params.set('dataset', dataset.id)
+    // Not a step in the browser history: Back leaves the results, not each dataset looked at.
+    setSearchParams(params, { replace: true, state: location.state })
   }
+
+  // The URL for a query and filters.
+  const searchFor = (text, filters, options) => {
+    const params = new URLSearchParams()
+    params.set('q', text.trim())
+    ;['source', 'types', 'semantic_types'].forEach((key) => (filters[key] || []).forEach((v) => params.append(key, v)))
+    if (filters.temporal_start) params.set('temporal_start', filters.temporal_start)
+    if (filters.temporal_end) params.set('temporal_end', filters.temporal_end)
+    if (filters.bbox) params.set('bbox', filters.bbox.join(','))
+    setSearchParams(carryInterpretation(searchParams, params), options)
+  }
+
+  // Changing filters several times in a row is one step in the browser history,
+  // so Back returns to the search before them.
+  const filterStep = { state: { filtering: true }, replace: Boolean(location.state?.filtering) }
+
+  const handleSearch = () => searchFor(editKeywords, editFilters)
 
   const getActiveCount = (filterId) => {
     switch (filterId) {
@@ -180,16 +213,27 @@ function ResultsPage() {
     }
   }
 
+  // Filters apply as soon as they change, to the query last searched (not to
+  // text still being typed in the search box).
   const updateEditFilter = (key, value) => {
-    setEditFilters((s) => ({ ...s, [key]: value }))
+    const next = { ...editFilters, [key]: value }
+    setEditFilters(next)
+    // A date input reports half-typed years (0002-01-01): wait for the rest.
+    if (key.startsWith('temporal_') && value && value < '1000') return
+    searchFor(query, next, filterStep)
   }
+
+  const activeFilters = FILTER_CATEGORIES.reduce((n, { id }) => n + getActiveCount(id), 0)
+  const clearFilters = () =>
+    searchFor(query, { source: [], types: [], semantic_types: [], temporal_start: '', temporal_end: '', bbox: null }, filterStep)
 
   // Add a semantic type to the current search's filters (from the dataset panel).
   const addSemanticType = (type) => {
     if (searchParams.getAll('semantic_types').includes(type)) return
     const params = new URLSearchParams(searchParams)
     params.append('semantic_types', type)
-    setSearchParams(params)
+    params.delete('dataset')
+    setSearchParams(params, filterStep)
   }
 
   const toggleFilter = (id) => {
@@ -212,7 +256,7 @@ function ResultsPage() {
             showLogo={true}
             placeholder="Search datasets..."
           />
-          <QueryInterpretation params={searchParams} onExactWords={() => setSearchParams(withExactWords(searchParams))} />
+          <QueryInterpretation params={searchParams} onExactWords={() => setSearchParams(withExactWords(new URLSearchParams(searchKey)))} />
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
             {FILTER_CATEGORIES.map(({ id, label }) => (
@@ -291,31 +335,31 @@ function ResultsPage() {
                 )}
               </FilterDropdown>
             ))}
+            {activeFilters > 0 && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="rounded px-2 py-1 text-sm font-medium text-[#64518c] hover:underline focus:outline-none focus:ring-2 focus:ring-[#64518c]"
+              >
+                Clear filters
+              </button>
+            )}
           </div>
         </div>
       </header>
 
       <div className="flex min-h-0 flex-1 bg-white px-0 lg:px-6 py-8">
         <div className="min-h-0 w-full">
-          {interpreting ? (
-            <p className="text-center text-slate-600">Understanding your search…</p>
-          ) : loading ? (
-            <div className="space-y-4">
-              <p className="text-center text-slate-600">
-                Searching {totalResults.toLocaleString()}+ datasets...
-              </p>
-              <div className="space-y-3">
-                {[...Array(3)].map((_, i) => (
-                  <div key={i} className="h-24 animate-pulse rounded-lg bg-slate-100 p-4" />
-                ))}
-              </div>
-            </div>
+          {interpreting || (loading && results.length === 0) ? (
+            <SearchProgress query={query} topic={keywords} interpreting={interpreting} />
           ) : error ? (
             <div className="rounded-lg border border-red-200 bg-red-50 p-6 text-center">
               <p className="text-sm font-medium text-red-900">{error}</p>
-              <p className="mt-2 text-xs text-red-700">
-                Please ensure the FastAPI backend is running at localhost:8000
-              </p>
+            </div>
+          ) : !keywords.trim() && Object.keys(filtersFromParams).length === 0 ? (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-12 text-center">
+              <p className="text-lg font-medium text-slate-900">Search for datasets</p>
+              <p className="mt-2 text-sm text-slate-600">Type what you are looking for, or pick a filter.</p>
             </div>
           ) : results.length === 0 && !loading ? (
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-12 text-center">
@@ -338,9 +382,10 @@ function ResultsPage() {
               </p>
             </div>
           ) : (
-            <div className="flex min-h-0 h-full flex-col">
-              <p className="mb-2 text-sm text-slate-600">
-                Found <span className="font-semibold text-slate-900">{totalResults}</span> dataset
+            <div className={`flex min-h-0 h-full flex-col transition-opacity ${loading ? 'opacity-50' : ''}`} aria-busy={loading}>
+              <p className="mb-2 text-sm text-slate-600" role="status">
+                {loading && 'Updating results… '}
+                Found <span className="font-semibold text-slate-900">{totalResults.toLocaleString()}</span> dataset
                 {totalResults !== 1 ? 's' : ''}
                 {keywords && (
                   <>
@@ -352,7 +397,8 @@ function ResultsPage() {
               <DatasetResults
                   results={results}
                   selectedDataset={selectedDataset}
-                  setSelectedDataset={setSelectedDataset}
+                  setSelectedDataset={selectDataset}
+                  loadingSelected={needsLinked && !linkedResult}
                   totalResults={totalResults}
                   hasMore={hasMore}
                   loadingMore={loadingMore}

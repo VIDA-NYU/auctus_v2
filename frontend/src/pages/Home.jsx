@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import SearchBar from '../components/ui/SearchBar'
 import FilterDropdown from '../components/ui/FilterDropdown'
 import BBoxPickerMap from '../components/BBoxPickerMap'
+import { usePageTitle } from '../hooks/usePageTitle'
 import { usePortals } from '../hooks/usePortals'
 import SourceFilter from '../components/SourceFilter'
 import HeaderMenu, { CORNER_CLASSES } from '../components/ui/HeaderMenu'
@@ -18,6 +19,7 @@ const TYPE_OPTIONS = ['spatial', 'numerical', 'temporal', 'categorical']
 
 function Home() {
   const navigate = useNavigate()
+  usePageTitle()
 
   const [stagedFilters, setStagedFilters] = useState({
     keywords: '',

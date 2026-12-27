@@ -22,12 +22,12 @@ export default function SearchBar({ value, onChange, onSearch, showLogo = false,
   };
 
   const wrapperClasses = isCompact
-    ? 'relative flex-1 flex items-center gap-3 rounded-full border border-slate-200 bg-white px-5 py-2 shadow-[0_12px_30px_-18px_rgba(15,23,42,0.45)] transition-shadow focus-within:shadow-[0_16px_40px_-18px_rgba(100,81,140,0.35)]'
-    : 'relative flex-1 flex items-center gap-3 rounded-full border border-slate-200 bg-white px-5 py-4 shadow-[0_12px_30px_-18px_rgba(15,23,42,0.45)] transition-shadow focus-within:shadow-[0_16px_40px_-18px_rgba(100,81,140,0.35)]';
+    ? 'relative min-w-0 flex-1 flex items-center gap-3 rounded-full border border-slate-200 bg-white px-5 py-2 shadow-[0_12px_30px_-18px_rgba(15,23,42,0.45)] transition-shadow focus-within:shadow-[0_16px_40px_-18px_rgba(100,81,140,0.35)]'
+    : 'relative min-w-0 flex-1 flex items-center gap-3 rounded-full border border-slate-200 bg-white px-5 py-4 shadow-[0_12px_30px_-18px_rgba(15,23,42,0.45)] transition-shadow focus-within:shadow-[0_16px_40px_-18px_rgba(100,81,140,0.35)]';
 
   const inputClasses = isCompact
-    ? 'flex-1 bg-transparent text-sm sm:text-base text-slate-900 placeholder:text-slate-400 focus:outline-none'
-    : 'flex-1 bg-transparent text-base sm:text-lg text-slate-900 placeholder:text-slate-400 focus:outline-none';
+    ? 'min-w-0 flex-1 bg-transparent text-sm sm:text-base text-slate-900 placeholder:text-slate-400 focus:outline-none'
+    : 'min-w-0 flex-1 bg-transparent text-base sm:text-lg text-slate-900 placeholder:text-slate-400 focus:outline-none';
 
   const buttonClasses = isCompact
     ? 'inline-flex h-8 w-8 items-center justify-center rounded-full text-[#64518c] transition hover:bg-[#64518c]/10 focus:outline-none focus:ring-2 focus:ring-[#64518c] focus:ring-offset-2'

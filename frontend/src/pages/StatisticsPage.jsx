@@ -1,13 +1,18 @@
-import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Link, useNavigationType } from 'react-router-dom'
 import { ExternalLink, RefreshCw } from 'lucide-react'
 import HeaderMenu, { CORNER_CLASSES } from '../components/ui/HeaderMenu'
 import DataTypeTags from '../components/DataTypeTags'
 import SizeChart from '../components/SizeChart'
 import { timeAgo } from '../utils/format'
+import { usePageTitle } from '../hooks/usePageTitle'
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 const PAGE_SIZE = 50
+
+// The page as it was left, so that going back to it (e.g. from a dataset) shows
+// the same rows at the same place.
+let leftAs = null
 
 /** "New" for a dataset indexed once, "Updated" for one indexed again later. */
 function IndexingBadge({ dataset }) {
@@ -82,11 +87,14 @@ async function fetchPage(offset) {
 }
 
 function StatisticsPage() {
-  const [datasets, setDatasets] = useState([])
-  const [total, setTotal] = useState(0)
-  const [portals, setPortals] = useState([])
-  const [sizes, setSizes] = useState(null)
-  const [loading, setLoading] = useState(true)
+  usePageTitle('Dataset statistics')
+  const goingBack = useNavigationType() === 'POP'
+  const [saved] = useState(() => (goingBack ? leftAs : null))
+  const [datasets, setDatasets] = useState(saved?.datasets ?? [])
+  const [total, setTotal] = useState(saved?.total ?? 0)
+  const [portals, setPortals] = useState(saved?.portals ?? [])
+  const [sizes, setSizes] = useState(saved?.sizes ?? null)
+  const [loading, setLoading] = useState(!saved)
   const [error, setError] = useState(null)
 
   // Results of one page request, applied after the response (not inside the
@@ -101,7 +109,7 @@ function StatisticsPage() {
   }, [])
 
   const fail = useCallback(() => {
-    setError('Could not load the statistics. Please check that the backend is running.')
+    setError('Could not load the statistics. Check your connection and try again.')
     setLoading(false)
   }, [])
 
@@ -110,7 +118,27 @@ function StatisticsPage() {
     fetchPage(offset).then((payload) => apply(offset, payload), fail)
   }
 
+  const shownRef = useRef(null)
   useEffect(() => {
+    shownRef.current = { datasets, total, portals, sizes }
+  }, [datasets, total, portals, sizes])
+
+  useLayoutEffect(() => {
+    if (saved) window.scrollTo(0, saved.scrollY)
+    // Followed while scrolling: by the time the page is left, it is too late to ask.
+    let scrollY = window.scrollY
+    const onScroll = () => {
+      scrollY = window.scrollY
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      leftAs = shownRef.current?.datasets.length ? { ...shownRef.current, scrollY } : null
+    }
+  }, [saved])
+
+  useEffect(() => {
+    if (saved) return undefined
     let cancelled = false
     fetchPage(0).then(
       (payload) => !cancelled && apply(0, payload),
@@ -119,7 +147,7 @@ function StatisticsPage() {
     return () => {
       cancelled = true
     }
-  }, [apply, fail])
+  }, [apply, fail, saved])
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-800">
@@ -171,6 +199,11 @@ function StatisticsPage() {
             </div>
           ))}
         </section>
+
+        {!sizes && loading && (
+          // The size of the charts, so the list below doesn't jump when they come.
+          <div className="mt-8 h-[23.5rem] animate-pulse rounded-2xl bg-slate-100 motion-reduce:animate-none" aria-hidden="true" />
+        )}
 
         {sizes && (
           <section className="mt-8" aria-labelledby="sizes-heading">

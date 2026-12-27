@@ -16,6 +16,7 @@ export default function DatasetResults({
   results = [],
   selectedDataset,
   setSelectedDataset,
+  loadingSelected = false,
   totalResults = 0,
   hasMore = false,
   loadingMore = false,
@@ -58,7 +59,9 @@ export default function DatasetResults({
                 tabIndex={0}
                 onClick={() => setSelectedDataset(dataset)}
                 onKeyPress={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') setSelectedDataset(dataset)
+                  if (e.key !== 'Enter' && e.key !== ' ') return
+                  e.preventDefault() // Space would also scroll the list
+                  setSelectedDataset(dataset)
                 }}
                 className={`cursor-pointer p-3 ${selectedDataset === dataset ? 'bg-[#f7f3fb] ring-1 ring-[#64518c]/30' : 'hover:bg-[#faf7ff]'}`}
               >
@@ -90,7 +93,11 @@ export default function DatasetResults({
 
       <aside className="min-h-0 w-full md:w-8/12 md:flex-1">
         <div ref={detailRef} className="relative h-full min-h-0 overflow-y-auto rounded-lg border border-slate-200 bg-white p-6">
-          <DatasetDetail dataset={selectedDataset} highlightTypes={highlightTypes} onPickType={onPickType} />
+          {loadingSelected ? (
+            <p className="text-sm text-slate-500">Loading dataset…</p>
+          ) : (
+            <DatasetDetail dataset={selectedDataset} highlightTypes={highlightTypes} onPickType={onPickType} />
+          )}
         </div>
       </aside>
     </div>

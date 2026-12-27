@@ -18,7 +18,11 @@ const PAGE_SIZE = 20
  */
 export function useSearch(query, filters = {}, enabled = true) {
   const [results, setResults] = useState([])
-  const [loading, setLoading] = useState(false)
+  // The search the results are for. Until it is the current one, the search is
+  // loading: also in the render before the request starts, so the page never
+  // shows "no datasets" for a search that hasn't run.
+  const [settled, setSettled] = useState(null)
+  const loading = enabled && (settled?.query !== query || settled?.filters !== filters)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState(null)
   const [totalResults, setTotalResults] = useState(0)
@@ -51,6 +55,7 @@ export function useSearch(query, filters = {}, enabled = true) {
       setAggregations({})
       setHasMore(false)
       setError(null)
+      setSettled({ query, filters })
       return
     }
 
@@ -67,7 +72,6 @@ export function useSearch(query, filters = {}, enabled = true) {
     searchRef.current = payload
 
     const performSearch = async () => {
-      setLoading(true)
       setLoadingMore(false)
       setError(null)
 
@@ -86,8 +90,8 @@ export function useSearch(query, filters = {}, enabled = true) {
         console.error('Search error:', err)
         setError(
           err.message === 'Network Error'
-            ? 'Unable to connect to the search backend. Is localhost:8000 running?'
-            : err.message || 'An error occurred during search.',
+            ? "Can't reach the search service. Check your connection (the site needs the NYU network or VPN) and try again."
+            : 'The search failed. Please try again.',
         )
         setResults([])
         setTotalResults(0)
@@ -95,7 +99,7 @@ export function useSearch(query, filters = {}, enabled = true) {
         setAggregations({})
         setHasMore(false)
       } finally {
-        if (searchId === searchIdRef.current) setLoading(false)
+        if (searchId === searchIdRef.current) setSettled({ query, filters })
       }
     }
 

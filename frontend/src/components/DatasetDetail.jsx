@@ -163,7 +163,7 @@ export default function DatasetDetail({ dataset, highlightTypes = NO_TYPES, onPi
       )}
 
       {/* Only when the profile found locations; hidden otherwise. */}
-      {(isLoadingProfile || hasSpatialCoverage) && (
+      {((isLoadingProfile && tags.includes('spatial')) || hasSpatialCoverage) && (
         <div>
           <h3 className="text-sm font-medium text-slate-800">Spatial</h3>
           {isLoadingProfile ? (

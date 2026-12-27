@@ -52,7 +52,7 @@ def _resolve_profile_object_name(client, dataset_id: str) -> str:
 
 
 @router.get("/api/v1/datasets/{dataset_id}")
-async def get_dataset(dataset_id: str):
+def get_dataset(dataset_id: str):
     """One dataset by its ID, with the same fields as a search result. Backs the
     frontend's dataset page (/dataset/<id>), a stable link to a dataset."""
     try:
@@ -68,7 +68,7 @@ async def get_dataset(dataset_id: str):
 
 
 @router.get("/api/datasets/{dataset_id}/profile")
-async def get_dataset_profile(dataset_id: str):
+def get_dataset_profile(dataset_id: str):
     """Stream the stored MinIO profile JSON for a dataset."""
     try:
         client = get_storage_client()
