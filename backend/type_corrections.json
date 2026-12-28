@@ -11,6 +11,66 @@
         ]
       }
     },
+    "29bw-z7pj": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "29km-avyc": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "2td3-mfek": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "32cj-z7va": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "3h2n-5cm9": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "3kfa-rvez": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
     "3z69-v9cd": {
       "source": {
         "after": [
@@ -20,6 +80,56 @@
           "Energy Estimation Status",
           "Vehicle Type",
           "Waste Material Type"
+        ]
+      }
+    },
+    "5694-9szk": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "5zhs-2jue": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "66yh-nemi": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "67g2-p84d": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "6anw-twe4": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
         ]
       }
     },
@@ -35,6 +145,106 @@
         ]
       }
     },
+    "6smc-7mk6": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "82zj-84is": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "855v-w7mc": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "8586-3zfm": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "8fei-z6rz": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "8vgb-zm6e": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "922w-z7da": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "92iy-9c3n": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "9a87-6m4x": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "9f5n-qdib": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
     "9h53-fsqa": {
       "q40_r1_c8_4": {
         "after": [
@@ -43,6 +253,26 @@
         "before": [
           "Binary Indicator (Yes/No)",
           "Uncertainty Indicator"
+        ]
+      }
+    },
+    "9jgj-bmct": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "a3nt-yts4": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
         ]
       }
     },
@@ -58,6 +288,16 @@
         ]
       }
     },
+    "a94k-kjys": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
     "b37b-brfu": {
       "staten_island_cooperatives_comparable_properties_gross_sqft": {
         "after": [
@@ -67,6 +307,46 @@
           "Estimated Gross Income",
           "Gross Square Footage",
           "Net Operating Income"
+        ]
+      }
+    },
+    "bdjm-n7q4": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "bf97-mjsy": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "bheb-sjfi": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "bi53-yph3": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
         ]
       }
     },
@@ -80,6 +360,56 @@
         ]
       }
     },
+    "bsin-59hv": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "bty7-2jhb": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "bug8-9f3g": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "cqc8-am9x": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "cspg-yi7g": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
     "d33y-i2m7": {
       "psl_typ": {
         "after": [
@@ -87,6 +417,66 @@
         ],
         "before": [
           "Indicator Value"
+        ]
+      }
+    },
+    "dm9a-ab7w": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "dt2z-amuf": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "dtmw-avzj": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "edk2-vkjh": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "exsg-kpya": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "f264-qcv3": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
         ]
       }
     },
@@ -141,6 +531,16 @@
         ]
       }
     },
+    "gkgs-za6m": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
     "guiy-frxt": {
       "boro": {
         "after": [
@@ -151,6 +551,16 @@
           "Geographic Region Name",
           "NYC Borough Name",
           "US County Name"
+        ]
+      }
+    },
+    "gy3q-4tzp": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
         ]
       }
     },
@@ -166,6 +576,16 @@
         ]
       }
     },
+    "hyur-qpyf": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
     "i85y-pwpn": {
       "nycgov_threshold": {
         "after": [
@@ -174,6 +594,16 @@
         "before": [
           "Financial Amount",
           "Off Threshold"
+        ]
+      }
+    },
+    "iaig-3vs5": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
         ]
       }
     },
@@ -189,6 +619,16 @@
         ]
       }
     },
+    "kh3d-xhq7": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
     "kswi-37bp": {
       "supermarkets_grocery_weekly": {
         "after": [
@@ -199,6 +639,66 @@
         ]
       }
     },
+    "n6c5-95xh": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "nre2-6m2s": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "ntcm-2w4k": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "p5md-weyf": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "pc34-d3sx": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "pe54-wf39": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
     "pjwn-nnx8": {
       "enrolled_student_grades": {
         "after": [
@@ -206,6 +706,36 @@
         ],
         "before": [
           "Number of Students Enrolled by Grade Level"
+        ]
+      }
+    },
+    "pwts-g83w": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "rbx6-tga4": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "rytv-g5ui": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
         ]
       }
     },
@@ -245,6 +775,36 @@
         ]
       }
     },
+    "t8hj-ruu2": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "tc6u-8rnp": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "tesw-yqqr": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
     "tvfr-dhen": {
       "room_function": {
         "after": [
@@ -254,6 +814,56 @@
           "Academic Opportunity Description",
           "Park Facility Name",
           "Room Type"
+        ]
+      }
+    },
+    "u35m-9t32": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "u7wp-np5k": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "u9wf-3gbt": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "uvpi-gqnh": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "vvj6-d5qx": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
         ]
       }
     },
@@ -280,6 +890,26 @@
         ]
       }
     },
+    "w7w3-xahh": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "wshr-5vic": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
     "wye7-nyek": {
       "permit_start_date": {
         "after": [
@@ -294,6 +924,26 @@
         ]
       }
     },
+    "xrwg-eczf": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "xxjs-y9yk": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
     "xy48-7s3d": {
       "itinerant_health_teachers": {
         "after": [
@@ -301,6 +951,36 @@
         ],
         "before": [
           "Binary Indicator"
+        ]
+      }
+    },
+    "y9si-s7ab": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "ygfr-ij6t": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
+        ]
+      }
+    },
+    "yqky-aebb": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
         ]
       }
     },
@@ -315,6 +995,16 @@
           "Axle Number of Tires",
           "Axle Space",
           "Axle Weight"
+        ]
+      }
+    },
+    "yv4m-nu6d": {
+      "bin": {
+        "after": [
+          "Building Identification Number (BIN)"
+        ],
+        "before": [
+          "BBL Tax Lot Number"
         ]
       }
     }

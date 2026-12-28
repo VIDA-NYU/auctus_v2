@@ -8,7 +8,7 @@ The alias list applies to all searches served by this build. The API expands sem
 
 ## Optional corrections
 
-The patch in `type_corrections.json` is specific to the NYC run `20261222T160446Z`. It has no automatic effect by default. It lists the exact reviewed before and after arrays for 26 columns. Other tags on those columns may still need review. The worker and run application code use the same patch only when `AUCTUS_TYPE_CORRECTIONS=1` and the run matches. An image change alone does not correct existing documents.
+The patch in `type_corrections.json` is specific to the NYC run `20261222T160446Z`. It has no automatic effect by default. It lists the exact reviewed before and after arrays for 95 columns, 69 of them `bin` columns that were labeled BBL Tax Lot Number. Other tags on those columns may still need review. The worker and run application code use the same patch only when `AUCTUS_TYPE_CORRECTIONS=1` and the run matches. An image change alone does not correct existing documents.
 
 From the backend directory, check the configured OpenSearch host and concrete index first. Run the preview without enabling worker corrections. Use a new path for each output. Inspect the plan against the approved changes before writing.
 
