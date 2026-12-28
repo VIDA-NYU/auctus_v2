@@ -44,7 +44,7 @@ def test_snapshot(monkeypatch, tmp_path):
     canonical = deepcopy(docs)
     for doc in canonical.values():
         search._clean_result(doc)
-    assert len(counts(canonical)[0]) == 991
+    assert len(counts(canonical)[0]) == 993
     assert counts(canonical)[1] == typed
 
     after = deepcopy(docs)

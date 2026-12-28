@@ -10,9 +10,9 @@ from type_corrections import Drift, PATCH, TYPES, correct
 
 
 def test_aliases():
-    assert len(aliases.GROUPS) == 48
-    assert len(aliases.BY_NAME) == 100
-    assert len(aliases.ALIASES) == 52
+    assert len(aliases.GROUPS) == 47
+    assert len(aliases.BY_NAME) == 97
+    assert len(aliases.ALIASES) == 50
     for group in aliases.GROUPS:
         for t in group:
             assert aliases.expand([t]) == sorted(group)

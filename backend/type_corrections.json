@@ -14,8 +14,7 @@
     "3z69-v9cd": {
       "source": {
         "after": [
-          "Energy Estimation Status",
-          "Waste Material Type"
+          "Energy Source"
         ],
         "before": [
           "Energy Estimation Status",
@@ -50,8 +49,7 @@
     "a5qt-5jpu": {
       "comparable_rental_1_gross_sqft": {
         "after": [
-          "Gross Square Footage",
-          "Net Operating Income"
+          "Gross Square Footage"
         ],
         "before": [
           "Estimated Gross Income",
@@ -63,7 +61,6 @@
     "b37b-brfu": {
       "staten_island_cooperatives_comparable_properties_gross_sqft": {
         "after": [
-          "Estimated Gross Income",
           "Gross Square Footage"
         ],
         "before": [
@@ -96,22 +93,7 @@
     "f4wx-5ve6": {
       "title_code": {
         "after": [
-          "Academic Program",
-          "Building ID",
-          "Department ID",
-          "Inspection ID",
-          "Job ID",
-          "License Number",
-          "Object ID",
-          "Organization ID",
-          "Park ID",
-          "Permit Identifier",
-          "Permit Number",
-          "Product ID",
-          "Program ID",
-          "Project ID",
-          "Property ID",
-          "School Code"
+          "List Title Code"
         ],
         "before": [
           "Academic Program",
@@ -230,8 +212,7 @@
     "s3zn-tf7c": {
       "queens_condominium_property_est_gross_income": {
         "after": [
-          "Estimated Gross Income",
-          "Net Operating Income"
+          "Estimated Gross Income"
         ],
         "before": [
           "Estimated Gross Income",
@@ -267,7 +248,6 @@
     "tvfr-dhen": {
       "room_function": {
         "after": [
-          "Academic Opportunity Description",
           "Room Type"
         ],
         "before": [
@@ -280,8 +260,7 @@
     "vw9i-7mzq": {
       "grade9geapplicantsperseat9": {
         "after": [
-          "Ratio of Grade 9 Applicants per Seat",
-          "School Admissions Requirement"
+          "Ratio of Grade 9 Applicants per Seat"
         ],
         "before": [
           "Reason for Not Applicable",
@@ -329,7 +308,6 @@
       "axle5weight": {
         "after": [
           "Axle Load Rating",
-          "Axle Number of Tires",
           "Axle Weight"
         ],
         "before": [
