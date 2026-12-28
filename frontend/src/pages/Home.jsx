@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import SearchBar from '../components/ui/SearchBar'
 import FilterDropdown from '../components/ui/FilterDropdown'
 import BBoxPickerMap from '../components/BBoxPickerMap'
@@ -16,6 +16,9 @@ const FILTER_CATEGORIES = [
 ]
 
 const TYPE_OPTIONS = ['spatial', 'numerical', 'temporal', 'categorical']
+
+// Questions that show a topic, a place and dates being understood.
+const EXAMPLES = ['car crashes in Queens since 2020', 'drug arrests in Harlem', 'leading causes of death']
 
 function Home() {
   const navigate = useNavigate()
@@ -139,7 +142,7 @@ function Home() {
                 {id === 'dataType' && (
                   <div className="grid grid-cols-2 gap-3 min-w-72">
                     {TYPE_OPTIONS.map((opt) => (
-                      <label key={opt} className="inline-flex items-center gap-2 text-sm cursor-pointer hover:text-amber-600">
+                      <label key={opt} className="inline-flex items-center gap-2 text-sm cursor-pointer hover:text-[#64518c]">
                         <input
                           type="checkbox"
                           checked={Array.isArray(stagedFilters.types) && stagedFilters.types.includes(opt)}
@@ -150,7 +153,7 @@ function Home() {
                             else arr.splice(idx, 1)
                             updateStaged('types', arr)
                           }}
-                          className="h-4 w-4 rounded border-gray-300 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                          className="h-4 w-4 rounded border-gray-300 accent-[#64518c] focus:ring-[#64518c] cursor-pointer"
                         />
                         <span className="text-slate-700 capitalize">{opt}</span>
                       </label>
@@ -167,7 +170,7 @@ function Home() {
                         type="date"
                         value={stagedFilters.temporal_start}
                         onChange={(e) => updateStaged('temporal_start', e.target.value)}
-                        className="w-full rounded border border-gray-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                        className="w-full rounded border border-gray-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#64518c] focus:outline-none focus:ring-2 focus:ring-[#64518c]/20"
                       />
                     </div>
                     <div>
@@ -176,7 +179,7 @@ function Home() {
                         type="date"
                         value={stagedFilters.temporal_end}
                         onChange={(e) => updateStaged('temporal_end', e.target.value)}
-                        className="w-full rounded border border-gray-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                        className="w-full rounded border border-gray-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#64518c] focus:outline-none focus:ring-2 focus:ring-[#64518c]/20"
                       />
                     </div>
                   </div>
@@ -193,6 +196,19 @@ function Home() {
                   </div>
                 )}
               </FilterDropdown>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-2 text-sm">
+            <span className="text-slate-500">Try</span>
+            {EXAMPLES.map((q) => (
+              <Link
+                key={q}
+                to={`/results?q=${encodeURIComponent(q)}`}
+                className="rounded-full border border-slate-200 bg-white px-3 py-1 text-slate-600 transition hover:border-[#64518c]/40 hover:text-[#56457a] focus:outline-none focus:ring-2 focus:ring-[#64518c]"
+              >
+                {q}
+              </Link>
             ))}
           </div>
         </section>

@@ -1,4 +1,4 @@
-import React from 'react';
+import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 
 /**
@@ -15,6 +15,21 @@ import { Link } from 'react-router-dom';
  *   - placeholder: string (optional) — Placeholder text for the input
  */
 export default function SearchBar({ value, onChange, onSearch, showLogo = false, isCompact = false, placeholder = "Search for datasets..." }) {
+  const inputRef = useRef(null);
+
+  // "/" puts the cursor in the search box, unless something is being typed.
+  useEffect(() => {
+    const onSlash = (e) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      e.preventDefault();
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    };
+    document.addEventListener('keydown', onSlash);
+    return () => document.removeEventListener('keydown', onSlash);
+  }, []);
+
   const handleKeyDown = (e) => {
     if (e.key === 'Enter') {
       onSearch();
@@ -41,15 +56,18 @@ export default function SearchBar({ value, onChange, onSearch, showLogo = false,
           to="/"
           className="flex flex-shrink-0 items-center gap-2 font-bold text-lg text-[#64518c] hover:text-[#56457a] transition-colors"
         >
-          <img src="/auctus-logo.min.56edd9aa.svg" alt="" aria-hidden="true" className="h-7 w-7 object-contain" />
-          AUCTUS
+          <img src="/auctus-logo.min.56edd9aa.svg" alt="Auctus home" className="h-7 w-7 object-contain" />
+          <span className="hidden sm:inline">AUCTUS</span>
         </Link>
       )}
 
       {/* Search Input Field - Premium styling with original shadows */}
       <div className={wrapperClasses}>
         <input
+          ref={inputRef}
           type="text"
+          aria-label="Search datasets"
+          aria-keyshortcuts="/"
           value={value}
           onChange={onChange}
           onKeyDown={handleKeyDown}

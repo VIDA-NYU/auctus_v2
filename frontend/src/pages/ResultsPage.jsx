@@ -4,14 +4,13 @@ import axios from 'axios'
 import { useSearch } from '../hooks/useSearch'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { usePortals } from '../hooks/usePortals'
-import { ResultSnippet } from '../components/ResultSnippet'
 import SearchBar from '../components/ui/SearchBar'
 import FilterDropdown from '../components/ui/FilterDropdown'
 import SemanticTypeFilter from '../components/SemanticTypeFilter'
 import BBoxPickerMap from '../components/BBoxPickerMap'
 import DatasetResults from '../components/DatasetResults'
 import SourceFilter from '../components/SourceFilter'
-import QueryInterpretation from '../components/QueryInterpretation'
+import ActiveFilters from '../components/ActiveFilters'
 import SearchProgress from '../components/SearchProgress'
 import HeaderMenu, { CORNER_CLASSES } from '../components/ui/HeaderMenu'
 import {
@@ -223,6 +222,23 @@ function ResultsPage() {
     searchFor(query, next, filterStep)
   }
 
+  // Remove one filter (a chip under the search box), or one value of a list.
+  const removeFilter = (key, value) => {
+    const next = { ...editFilters }
+    if (key === 'temporal') Object.assign(next, { temporal_start: '', temporal_end: '' })
+    else if (key === 'bbox') next.bbox = null
+    else next[key] = next[key].filter((v) => v !== value)
+    setEditFilters(next)
+    searchFor(query, next, filterStep)
+  }
+
+  // On a phone only one of the list and the dataset is shown: back to the list.
+  const closeDataset = () => {
+    const params = new URLSearchParams(searchParams)
+    params.delete('dataset')
+    setSearchParams(params, { replace: true, state: location.state })
+  }
+
   const activeFilters = FILTER_CATEGORIES.reduce((n, { id }) => n + getActiveCount(id), 0)
   const clearFilters = () =>
     searchFor(query, { source: [], types: [], semantic_types: [], temporal_start: '', temporal_end: '', bbox: null }, filterStep)
@@ -247,7 +263,7 @@ function ResultsPage() {
           <HeaderMenu />
         </div>
         {/* Right padding keeps the search bar clear of the menu until the screen is wide enough. */}
-        <div className="max-w-6xl mx-auto py-4 pl-6 pr-20 2xl:pr-6">
+        <div className="mx-auto max-w-6xl py-3 pl-4 pr-20 sm:pl-6 2xl:pr-6">
           <SearchBar
             value={editKeywords}
             onChange={(e) => setEditKeywords(e.target.value)}
@@ -256,9 +272,14 @@ function ResultsPage() {
             showLogo={true}
             placeholder="Search datasets..."
           />
-          <QueryInterpretation params={searchParams} onExactWords={() => setSearchParams(withExactWords(new URLSearchParams(searchKey)))} />
+          <ActiveFilters
+            params={searchParams}
+            onRemove={removeFilter}
+            onExactWords={() => setSearchParams(withExactWords(new URLSearchParams(searchKey)))}
+          />
 
-          <div className="mt-4 flex flex-wrap items-center gap-2">
+          {/* On a phone, an open dataset gets the room. */}
+          <div className={`mt-3 flex-wrap items-center gap-2 md:flex ${datasetId ? 'hidden' : 'flex'}`}>
             {FILTER_CATEGORIES.map(({ id, label }) => (
               <FilterDropdown
                 key={id}
@@ -348,7 +369,7 @@ function ResultsPage() {
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 bg-white px-0 lg:px-6 py-8">
+      <div className="flex min-h-0 flex-1 bg-white px-3 py-3 lg:px-6 lg:py-4">
         <div className="min-h-0 w-full">
           {interpreting || (loading && results.length === 0) ? (
             <SearchProgress query={query} topic={keywords} interpreting={interpreting} />
@@ -405,6 +426,9 @@ function ResultsPage() {
                   onLoadMore={loadMore}
                   highlightTypes={filtersFromParams.semantic_types}
                   onPickType={addSemanticType}
+                  period={{ start: filtersFromParams.temporal_start, end: filtersFromParams.temporal_end }}
+                  datasetOpen={Boolean(datasetId)}
+                  onCloseDataset={closeDataset}
                 />
               </div>
             </div>

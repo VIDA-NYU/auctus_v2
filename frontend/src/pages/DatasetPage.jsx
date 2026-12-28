@@ -87,7 +87,7 @@ function DatasetPage() {
           </div>
         ) : (
           <div className="rounded-2xl border border-slate-200 bg-white p-6">
-            <DatasetDetail dataset={current.dataset} />
+            <DatasetDetail dataset={current.dataset} stickyTop={66} />
           </div>
         )}
       </div>
