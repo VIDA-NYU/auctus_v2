@@ -18,19 +18,27 @@ const NO_TYPES = []
  * The dataset's semantic types (StraTyper), each a link to the datasets with a
  * column of that type; with `onPickType`, picking one calls it instead (e.g. to
  * add it to the current search's filters). Types in `selectedTypes` are shown
- * as selected.
+ * as selected and come first. Shows the first `limit` types with a "+N more" /
+ * "Show fewer types" toggle, like ColumnList.
  */
-function SemanticTypes({ types, selectedTypes, onPickType }) {
+function SemanticTypes({ types, selectedTypes, onPickType, limit = 12 }) {
+  const [expanded, setExpanded] = useState(false)
+  const isSelected = (type) => selectedTypes.includes(type)
+  const ordered = [...types.filter(isSelected), ...types.filter((t) => !isSelected(t))]
+  const shown = expanded ? ordered : ordered.slice(0, limit)
+  const hidden = ordered.length - shown.length
   const base = 'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium transition focus:outline-none focus:ring-2 focus:ring-[#64518c]'
   const style = (type) =>
-    selectedTypes.includes(type)
+    isSelected(type)
       ? `${base} border-[#64518c]/40 bg-[#f7f3fb] text-[#56457a]`
       : `${base} border-slate-200 bg-white text-slate-700 hover:border-[#64518c]/40 hover:text-[#56457a]`
   return (
     <div>
-      <h3 className="mb-2 text-sm font-medium text-slate-800">Semantic types</h3>
-      <ul className="flex flex-wrap gap-1.5" aria-label="Semantic types">
-        {types.map((type) => (
+      <h3 className="mb-2 text-sm font-medium text-slate-800">
+        Semantic types <span className="font-normal text-slate-500">({types.length})</span>
+      </h3>
+      <ul className="flex flex-wrap items-center gap-1.5" aria-label="Semantic types">
+        {shown.map((type) => (
           <li key={type}>
             {onPickType ? (
               <button
@@ -52,6 +60,19 @@ function SemanticTypes({ types, selectedTypes, onPickType }) {
             )}
           </li>
         ))}
+        {types.length > limit && (
+          <li>
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              aria-expanded={expanded}
+              aria-label={expanded ? 'Show fewer types' : `Show ${hidden} more semantic types`}
+              className="rounded px-1 text-xs font-medium text-[#64518c] hover:underline focus:outline-none focus:ring-2 focus:ring-[#64518c]"
+            >
+              {expanded ? 'Show fewer types' : `+${hidden} more`}
+            </button>
+          </li>
+        )}
       </ul>
     </div>
   )
@@ -210,7 +231,7 @@ export default function DatasetDetail({ dataset, highlightTypes = NO_TYPES, onPi
 
       {hasSemanticTypes && (
         <div data-section="semantic" style={section}>
-          <SemanticTypes types={dataset.stratyper_types} selectedTypes={highlightTypes} onPickType={onPickType} />
+          <SemanticTypes key={datasetId} types={dataset.stratyper_types} selectedTypes={highlightTypes} onPickType={onPickType} />
         </div>
       )}
 

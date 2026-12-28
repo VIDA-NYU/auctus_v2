@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+/* Tailwind 4 leaves the arrow cursor on buttons. */
+@layer base {
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']),
+  select:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+}
+
 html {
   scroll-behavior: smooth;
 }

@@ -18,7 +18,13 @@ const FILTER_CATEGORIES = [
 const TYPE_OPTIONS = ['spatial', 'numerical', 'temporal', 'categorical']
 
 // Questions that show a topic, a place and dates being understood.
-const EXAMPLES = ['car crashes in Queens since 2020', 'drug arrests in Harlem', 'leading causes of death']
+const EXAMPLES = [
+  'squirrels in Central Park',
+  'rat sightings in Queens since 2020',
+  'taxi trips in 2023',
+  'popular baby names',
+  'restaurant inspections in Brooklyn',
+]
 
 function Home() {
   const navigate = useNavigate()
