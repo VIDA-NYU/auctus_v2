@@ -1,0 +1,345 @@
+{
+  "datasets": {
+    "23z9-6uk9": {
+      "ell_programs": {
+        "after": [
+          "Education Program Description"
+        ],
+        "before": [
+          "Education Program Description",
+          "Language"
+        ]
+      }
+    },
+    "3z69-v9cd": {
+      "source": {
+        "after": [
+          "Energy Estimation Status",
+          "Waste Material Type"
+        ],
+        "before": [
+          "Energy Estimation Status",
+          "Vehicle Type",
+          "Waste Material Type"
+        ]
+      }
+    },
+    "6bqn-qdwq": {
+      "work_mode_auto": {
+        "after": [
+          "Binary Indicator",
+          "Mode of Transportation Code"
+        ],
+        "before": [
+          "Binary Indicator",
+          "Numerical Value"
+        ]
+      }
+    },
+    "9h53-fsqa": {
+      "q40_r1_c8_4": {
+        "after": [
+          "Uncertainty Indicator"
+        ],
+        "before": [
+          "Binary Indicator (Yes/No)",
+          "Uncertainty Indicator"
+        ]
+      }
+    },
+    "a5qt-5jpu": {
+      "comparable_rental_1_gross_sqft": {
+        "after": [
+          "Gross Square Footage",
+          "Net Operating Income"
+        ],
+        "before": [
+          "Estimated Gross Income",
+          "Gross Square Footage",
+          "Net Operating Income"
+        ]
+      }
+    },
+    "b37b-brfu": {
+      "staten_island_cooperatives_comparable_properties_gross_sqft": {
+        "after": [
+          "Estimated Gross Income",
+          "Gross Square Footage"
+        ],
+        "before": [
+          "Estimated Gross Income",
+          "Gross Square Footage",
+          "Net Operating Income"
+        ]
+      }
+    },
+    "biv6-d9zt": {
+      "district": {
+        "after": [
+          "Community School District Number"
+        ],
+        "before": [
+          "NYC School District Name"
+        ]
+      }
+    },
+    "d33y-i2m7": {
+      "psl_typ": {
+        "after": [
+          "Employee Type"
+        ],
+        "before": [
+          "Indicator Value"
+        ]
+      }
+    },
+    "f4wx-5ve6": {
+      "title_code": {
+        "after": [
+          "Academic Program",
+          "Building ID",
+          "Department ID",
+          "Inspection ID",
+          "Job ID",
+          "License Number",
+          "Object ID",
+          "Organization ID",
+          "Park ID",
+          "Permit Identifier",
+          "Permit Number",
+          "Product ID",
+          "Program ID",
+          "Project ID",
+          "Property ID",
+          "School Code"
+        ],
+        "before": [
+          "Academic Program",
+          "Building ID",
+          "Department ID",
+          "Employee Number",
+          "Inspection ID",
+          "Job ID",
+          "License Number",
+          "Object ID",
+          "Organization ID",
+          "Park ID",
+          "Permit Identifier",
+          "Permit Number",
+          "Product ID",
+          "Program ID",
+          "Project ID",
+          "Property ID",
+          "School Code"
+        ]
+      }
+    },
+    "f6s7-vytj": {
+      "swdapps_prog8": {
+        "after": [
+          "Applicants Per Seat",
+          "Number of Applicants"
+        ],
+        "before": [
+          "Applicants Per Seat",
+          "Program Priority"
+        ]
+      }
+    },
+    "gk83-aa6y": {
+      "fcrtosed": {
+        "after": [
+          "Date",
+          "Datetime"
+        ],
+        "before": [
+          "Anticipated Date",
+          "Date",
+          "Datetime"
+        ]
+      }
+    },
+    "guiy-frxt": {
+      "boro": {
+        "after": [
+          "Geographic Region Name",
+          "NYC Borough Name"
+        ],
+        "before": [
+          "Geographic Region Name",
+          "NYC Borough Name",
+          "US County Name"
+        ]
+      }
+    },
+    "hyht-buiu": {
+      "category": {
+        "after": [
+          "Education Program Type",
+          "Student Category"
+        ],
+        "before": [
+          "Education Program Type",
+          "School Admissions Priority"
+        ]
+      }
+    },
+    "i85y-pwpn": {
+      "nycgov_threshold": {
+        "after": [
+          "Financial Amount"
+        ],
+        "before": [
+          "Financial Amount",
+          "Off Threshold"
+        ]
+      }
+    },
+    "js7p-g9f6": {
+      "adj_spending": {
+        "after": [
+          "Expense Amount",
+          "Financial Amount"
+        ],
+        "before": [
+          "Estimated Expense",
+          "Financial Amount"
+        ]
+      }
+    },
+    "kswi-37bp": {
+      "supermarkets_grocery_weekly": {
+        "after": [
+          "Weekly Operating Hours"
+        ],
+        "before": [
+          "Weekly Grocery Spending"
+        ]
+      }
+    },
+    "pjwn-nnx8": {
+      "enrolled_student_grades": {
+        "after": [
+          "Education Grade Level"
+        ],
+        "before": [
+          "Number of Students Enrolled by Grade Level"
+        ]
+      }
+    },
+    "s3zn-tf7c": {
+      "queens_condominium_property_est_gross_income": {
+        "after": [
+          "Estimated Gross Income",
+          "Net Operating Income"
+        ],
+        "before": [
+          "Estimated Gross Income",
+          "Gross Square Footage",
+          "Net Operating Income"
+        ]
+      }
+    },
+    "s52a-8aq6": {
+      "poverty_1": {
+        "after": [
+          "Count"
+        ],
+        "before": [
+          "Count",
+          "Percentage of Population in Poverty"
+        ]
+      }
+    },
+    "szkz-syh6": {
+      "prequalified_vendor_women_business_indicator": {
+        "after": [
+          "Binary Indicator (Yes/No)",
+          "Women Business Indicator"
+        ],
+        "before": [
+          "Binary Indicator (Yes/No)",
+          "Minority Business Indicator",
+          "Women Business Indicator"
+        ]
+      }
+    },
+    "tvfr-dhen": {
+      "room_function": {
+        "after": [
+          "Academic Opportunity Description",
+          "Room Type"
+        ],
+        "before": [
+          "Academic Opportunity Description",
+          "Park Facility Name",
+          "Room Type"
+        ]
+      }
+    },
+    "vw9i-7mzq": {
+      "grade9geapplicantsperseat9": {
+        "after": [
+          "Ratio of Grade 9 Applicants per Seat",
+          "School Admissions Requirement"
+        ],
+        "before": [
+          "Reason for Not Applicable",
+          "School Admissions Requirement"
+        ]
+      }
+    },
+    "w49t-5gha": {
+      "nta": {
+        "after": [
+          "NYC Neighborhood Name",
+          "NYC Neighborhood Tabulation Area (NTA) Name"
+        ],
+        "before": [
+          "NYC Neighborhood Name",
+          "NYC Neighborhood Tabulation Area (NTA) Code"
+        ]
+      }
+    },
+    "wye7-nyek": {
+      "permit_start_date": {
+        "after": [
+          "Permit Issue Date",
+          "Permit Start Date"
+        ],
+        "before": [
+          "Permit Expiration Date",
+          "Permit Extension Date",
+          "Permit Issue Date",
+          "Permit Start Date"
+        ]
+      }
+    },
+    "xy48-7s3d": {
+      "itinerant_health_teachers": {
+        "after": [
+          "Number of Teachers"
+        ],
+        "before": [
+          "Binary Indicator"
+        ]
+      }
+    },
+    "ys48-9d3c": {
+      "axle5weight": {
+        "after": [
+          "Axle Load Rating",
+          "Axle Number of Tires",
+          "Axle Weight"
+        ],
+        "before": [
+          "Axle Load Rating",
+          "Axle Number of Tires",
+          "Axle Space",
+          "Axle Weight"
+        ]
+      }
+    }
+  },
+  "run_id": "20261222T160446Z"
+}
