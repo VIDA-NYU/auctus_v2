@@ -1,3 +1,4 @@
+import { matchingNames } from '../utils/semanticAliases'
 import { useMemo, useState } from 'react'
 import { Search, X } from 'lucide-react'
 
@@ -12,12 +13,7 @@ import { Search, X } from 'lucide-react'
  * @param {(selected: string[]) => void} onChange
  */
 
-/** Lowercase letters and digits only, so "zip code" matches "ZipCode". */
-function normalize(text) {
-  return String(text).toLowerCase().replace(/[^a-z0-9]/g, '')
-}
-
-export default function SemanticTypeFilter({ options = [], selected = [], onChange }) {
+export default function SemanticTypeFilter({ options = [], aliases, selected = [], onChange }) {
   const [query, setQuery] = useState('')
   const chosen = useMemo(() => (Array.isArray(selected) ? selected : []), [selected])
 
@@ -30,12 +26,12 @@ export default function SemanticTypeFilter({ options = [], selected = [], onChan
   }, [options, chosen])
 
   const visible = useMemo(() => {
-    const q = normalize(query)
+    const matches = matchingNames(query, aliases)
     const isChosen = (o) => chosen.includes(o.type)
     return all
-      .filter((o) => !q || normalize(o.type).includes(q))
+      .filter((o) => matches(o.type))
       .sort((a, b) => Number(isChosen(b)) - Number(isChosen(a)) || (b.count ?? 0) - (a.count ?? 0) || a.type.localeCompare(b.type))
-  }, [all, chosen, query])
+  }, [all, chosen, query, aliases])
 
   const toggle = (type) => {
     onChange(chosen.includes(type) ? chosen.filter((t) => t !== type) : [...chosen, type])

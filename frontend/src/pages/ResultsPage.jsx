@@ -1,3 +1,4 @@
+import { displayTypes } from '../utils/semanticAliases'
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import axios from 'axios'
@@ -110,6 +111,10 @@ function ResultsPage() {
     !interpreting,
   )
 
+  const aliases = aggregations?.semantic_types_count?.aliases
+  const selectedTypes = displayTypes(editFilters.semantic_types, aliases)
+  const activeTypes = displayTypes(filtersFromParams.semantic_types, aliases)
+
   // Search again for the suggested spelling, keeping the filters.
   const searchSuggestion = () => {
     const params = new URLSearchParams(searchParams)
@@ -153,8 +158,8 @@ function ResultsPage() {
     if (Array.isArray(editFilters.types) && editFilters.types.length > 0) {
       editFilters.types.forEach((t) => params.append('types', t))
     }
-    if (Array.isArray(editFilters.semantic_types) && editFilters.semantic_types.length > 0) {
-      editFilters.semantic_types.forEach((t) => params.append('semantic_types', t))
+    if (selectedTypes.length > 0) {
+      selectedTypes.forEach((t) => params.append('semantic_types', t))
     }
     if (editFilters.temporal_start) params.set('temporal_start', editFilters.temporal_start)
     if (editFilters.temporal_end) params.set('temporal_end', editFilters.temporal_end)
@@ -170,7 +175,7 @@ function ResultsPage() {
       case 'dataType':
         return Array.isArray(editFilters.types) ? editFilters.types.length : 0
       case 'semanticType':
-        return Array.isArray(editFilters.semantic_types) ? editFilters.semantic_types.length : 0
+        return selectedTypes.length
       case 'date':
         return (editFilters.temporal_start ? 1 : 0) + (editFilters.temporal_end ? 1 : 0)
       case 'location':
@@ -186,7 +191,7 @@ function ResultsPage() {
 
   // Add a semantic type to the current search's filters (from the dataset panel).
   const addSemanticType = (type) => {
-    if (searchParams.getAll('semantic_types').includes(type)) return
+    if (activeTypes.includes(type)) return
     const params = new URLSearchParams(searchParams)
     params.append('semantic_types', type)
     setSearchParams(params)
@@ -256,7 +261,8 @@ function ResultsPage() {
                 {id === 'semanticType' && (
                   <SemanticTypeFilter
                     options={aggregations?.semantic_types_count?.buckets || []}
-                    selected={editFilters.semantic_types}
+                    aliases={aliases}
+                    selected={selectedTypes}
                     onChange={(arr) => updateEditFilter('semantic_types', arr)}
                   />
                 )}
@@ -357,7 +363,7 @@ function ResultsPage() {
                   hasMore={hasMore}
                   loadingMore={loadingMore}
                   onLoadMore={loadMore}
-                  highlightTypes={filtersFromParams.semantic_types}
+                  highlightTypes={activeTypes}
                   onPickType={addSemanticType}
                 />
               </div>
