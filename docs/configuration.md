@@ -73,6 +73,7 @@ Read by `backend/run_stratyper.py` (see [Architecture](architecture.md#6-semanti
 | `PORTKEY_API_KEY` | unset | NYU Portkey key, used by the worker for AutoDDG and by the backend to understand natural-language queries ([Interpret API](api/interpret.md)). Without it, descriptions are skipped and queries are searched as typed. **Secret:** keep it in `backend/.env` (git-ignored) or a Kubernetes Secret. |
 | `PORTKEY_BASE_URL` | `https://ai-gateway.apps.cloud.rt.nyu.edu/v1/` | Portkey gateway URL |
 | `AUTODDG_MODEL` | `@vertexai/gemini-2.5-flash` | LLM used by AutoDDG |
+| `RERANK_ENABLED` | `true` | Let the LLM reorder the top results. Same LLM and backup as for the queries. |
 | `QUERY_MODEL` | `AUTODDG_MODEL` | LLM used by the backend to understand natural-language queries. The query is sent to it through the Portkey gateway. |
 | `QUERY_FALLBACK_URL` | unset | Backup LLM for natural-language queries, used when Portkey fails (no key, invalid key, outage, timeout): the base URL of any OpenAI-compatible server, e.g. Ollama at `http://ollama:11434/v1`. Unset: no backup, and queries are searched as typed when Portkey fails. Docker Compose sets it to the Ollama on the host machine. |
 | `QUERY_FALLBACK_MODEL` | `qwen2.5:7b` | Model name on the backup server |

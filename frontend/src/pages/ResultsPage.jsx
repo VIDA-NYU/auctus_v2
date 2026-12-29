@@ -14,6 +14,7 @@ import ActiveFilters from '../components/ActiveFilters'
 import SearchProgress from '../components/SearchProgress'
 import HeaderMenu, { CORNER_CLASSES } from '../components/ui/HeaderMenu'
 import {
+  autoKeys,
   carryInterpretation,
   needsInterpretation,
   searchKeywords,
@@ -79,6 +80,16 @@ function ResultsPage() {
     if (sources && sources.length > 0) f.source = sources
     if (types && types.length > 0) f.types = types
     if (semanticTypes.length > 0) f.semantic_types = semanticTypes
+    // The question as asked, for ordering the results, and which filters were
+    // read from it rather than set by the user (those keep datasets whose
+    // location or dates aren't known).
+    const q = searchParams.get('q')
+    if (q && searchParams.get('exact') !== '1') f.question = q
+    const auto = autoKeys(searchParams)
+    f.soft_filters = [
+      ...(auto.includes('bbox') ? ['bbox'] : []),
+      ...(auto.some((k) => k.startsWith('temporal_')) ? ['temporal'] : []),
+    ]
     if (temporalStart) f.temporal_start = temporalStart
     if (temporalEnd) f.temporal_end = temporalEnd
     if (bboxStr) {

@@ -67,6 +67,8 @@ export function useSearch(query, filters = {}, enabled = true) {
       temporal_start: filters.temporal_start || null,
       temporal_end: filters.temporal_end || null,
       bbox: filters.bbox || null,
+      soft_filters: filters.soft_filters || null,
+      question: filters.question || null,
       limit: PAGE_SIZE,
     }
     searchRef.current = payload
