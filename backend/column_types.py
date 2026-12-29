@@ -43,6 +43,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from storage.minio_client import ensure_bucket_exists
+from type_corrections import PATCH, Drift, correct
 
 LOGGER = logging.getLogger(__name__)
 
@@ -116,6 +117,24 @@ def apply_column_types(document: dict[str, Any], run: dict[str, Any] | None) -> 
     column_types = ((run or {}).get("datasets") or {}).get(dataset_id) or {}
     profiler_metadata = document.get("profiler_metadata")
     columns = profiler_metadata.get("columns") if isinstance(profiler_metadata, dict) else None
+
+    if (os.getenv("AUCTUS_TYPE_CORRECTIONS") == "1" and run
+            and run.get("run_id") == PATCH["run_id"] and dataset_id in PATCH["datasets"]):
+        # Validate both the run and any existing assignments before rewriting.
+        same_run = document.get(RUN_FIELD) == run["run_id"]
+        resolved = [{"name": c.get("name"), TYPES_FIELD: column_types.get(c.get("name"), [])}
+                    for c in (columns or []) if isinstance(c, dict)]
+        try:
+            correct({"id": dataset_id, RUN_FIELD: run["run_id"], "profiler_metadata": {"columns": resolved}})
+            if same_run:
+                current = [dict(c) for c in (columns or []) if isinstance(c, dict)]
+                correct({**document, "profiler_metadata": {"columns": current}})
+        except Drift as exc:
+            LOGGER.warning("Skipping corrections for %s: %s", dataset_id, exc)
+            if same_run:
+                return False
+        else:
+            column_types = {c["name"]: c[TYPES_FIELD] for c in resolved}
 
     changed = False
     all_types: set[str] = set()
