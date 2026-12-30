@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from providers import add_dataset_links
+import type_aliases
 from storage.opensearch_client import (
     AUCTUS_INDEX_NAME,
     DEFAULT_DESCRIPTION_SOURCE,
@@ -133,10 +134,8 @@ FUZZINESS = "AUTO:6,9"
 FUZZY_BOOST = 0.5
 # Candidates fetched from each part (at least offset + limit).
 CANDIDATES = 100
-# Never sent to clients: the embedding (384 floats), the column plots, and the
-# search-focused description, which is only there to be searched (it was about 70%
-# of a page of results).
-SOURCE_EXCLUDES = ["dataset_vector", "profiler_metadata.columns.plot", "autoddg_search_description"]
+# Preserve the search description for existing API clients.
+SOURCE_EXCLUDES = ["dataset_vector", "profiler_metadata.columns.plot"]
 
 # Engines whose k-NN search applies filters while searching (OpenSearch 2.x).
 _ENGINES_WITH_KNN_FILTER = {"lucene", "faiss"}
@@ -310,10 +309,6 @@ AGGREGATIONS = {
     "sources_count": {"terms": {"field": "domain"}},
     "types_count": {"terms": {"field": "types"}},
 }
-# The semantic types of columns, for the semantic type filter: all of them (a
-# run has about a thousand for the whole catalog), most common first. The size
-# is only a safeguard against a run with far more types than that.
-SEMANTIC_TYPES_AGGREGATION = {"terms": {"field": "stratyper_types", "size": 5000}}
 
 
 def _facets(semantic_filter: dict | None) -> dict:
@@ -321,25 +316,28 @@ def _facets(semantic_filter: dict | None) -> dict:
     post_filter: the semantic type counts leave it out, so picking a type keeps
     the other types listed with their counts; the other counts apply it."""
     if semantic_filter is None:
-        return {**AGGREGATIONS, "semantic_types_count": SEMANTIC_TYPES_AGGREGATION}
+        return {**AGGREGATIONS, **type_aliases.FACETS}
     return {
-        "semantic_types_count": SEMANTIC_TYPES_AGGREGATION,
+        **type_aliases.FACETS,
         "with_semantic_filter": {"filter": semantic_filter, "aggs": AGGREGATIONS},
     }
 
 
 def _flat_facets(aggregations: dict) -> dict:
     """The aggregations of _facets() as sources_count, types_count, semantic_types_count."""
+    type_aliases.merge_facets(aggregations)
     nested = aggregations.pop("with_semantic_filter", None) or {}
     return {**aggregations, **{name: nested[name] for name in AGGREGATIONS if name in nested}}
 
 
 def _clean_result(src: dict) -> dict:
     # Plots are excluded from _source; older documents may still carry some.
+    type_aliases.canonicalize(src)
     prof = src.get("profiler_metadata")
     if isinstance(prof, dict) and isinstance(prof.get("columns"), list):
         for c in prof["columns"]:
             if isinstance(c, dict):
+                type_aliases.canonicalize(c)
                 c.pop("plot", None)
     src.pop("dataset_vector", None)
     # Records indexed before links were stored get them from their provider.
@@ -422,7 +420,7 @@ def search(req: SearchQueryRequest):  # not async: it blocks, so it runs in a th
 
     # Kept apart from the other filters: applied as a post_filter for the totals
     # and pages (see _facets), and with them to find the candidates.
-    semantic_type_values = [item for item in (req.semantic_types or []) if item]
+    semantic_type_values = type_aliases.expand(req.semantic_types or [])
     semantic_filter = {"terms": {"stratyper_types": semantic_type_values}} if semantic_type_values else None
 
     # Temporal overlap: ensure dataset window overlaps requested window
