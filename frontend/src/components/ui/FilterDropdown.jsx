@@ -17,7 +17,7 @@ import React, { useRef, useEffect } from 'react';
 export default function FilterDropdown({ label, activeCount = 0, isOpen, onToggle, children }) {
   const dropdownRef = useRef(null);
 
-  // Close dropdown when clicking outside
+  // Close dropdown when clicking outside or on Escape
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
@@ -27,9 +27,17 @@ export default function FilterDropdown({ label, activeCount = 0, isOpen, onToggl
       }
     };
 
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onToggle();
+    };
+
     if (isOpen) {
       document.addEventListener('mousedown', handleClickOutside);
-      return () => document.removeEventListener('mousedown', handleClickOutside);
+      document.addEventListener('keydown', handleKeyDown);
+      return () => {
+        document.removeEventListener('mousedown', handleClickOutside);
+        document.removeEventListener('keydown', handleKeyDown);
+      };
     }
   }, [isOpen, onToggle]);
 

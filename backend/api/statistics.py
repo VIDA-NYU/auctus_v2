@@ -83,7 +83,7 @@ def _sizes(aggregations: dict) -> dict:
 
 
 @router.get("/api/v1/statistics")
-async def get_statistics(
+def get_statistics(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0, le=10_000),
 ):

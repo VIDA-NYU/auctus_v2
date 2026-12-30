@@ -1,7 +1,6 @@
 """Opt-in local integration test. Uses only id, stratyper_run, stratyper_types
 and profiler_metadata.columns (name and stratyper_types) in the audit export.
 """
-import asyncio
 import json
 import os
 import uuid
@@ -75,7 +74,7 @@ def test_snapshot(monkeypatch, tmp_path):
             for d in expected.values():
                 expected_counts.update({aliases.ALIASES.get(t, t) for t in d.get(TYPES, [])})
             for term in aliases.BY_NAME["US ZIP Code"]:
-                page = asyncio.run(search.search(search.SearchQueryRequest(semantic_types=[term], limit=500)))
+                page = search.search(search.SearchQueryRequest(semantic_types=[term], limit=500))
                 assert page["total"] == 492
                 assert {r["id"] for r in page["results"]} == {
                     k for k, d in expected.items() if set(d.get(TYPES, [])) & set(aliases.BY_NAME[term])}
@@ -86,7 +85,7 @@ def test_snapshot(monkeypatch, tmp_path):
                     assert "US ZIP Code" in result[TYPES]
                     assert any("US ZIP Code" in c.get(TYPES, []) for c in result["profiler_metadata"]["columns"])
                 key = page["results"][0]["id"]
-                assert asyncio.run(datasets.get_dataset(key)) == page["results"][0]
+                assert datasets.get_dataset(key) == page["results"][0]
             print("visible types", len(expected_counts), "typed columns", counts(expected)[1])
 
         verify(docs)

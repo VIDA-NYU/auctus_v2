@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState } from 'react'
-import { Sparkles } from 'lucide-react'
+import { Fragment, useLayoutEffect, useRef, useState } from 'react'
+import { CalendarX, Sparkles } from 'lucide-react'
 import RichDescription from './RichDescription'
 import ColumnList from './ColumnList'
 import DataTypeTags from './DataTypeTags'
 import { datasetSize, datasetSizeTooltip } from '../utils/format'
+import { datasetYears, outsidePeriod } from '../utils/coverage'
 
 const NO_TYPES = []
 
@@ -11,8 +12,9 @@ const NO_TYPES = []
  * ResultSnippet displays a single dataset result.
  * @param {object} dataset - The dataset object from the API
  * @param {string[]} highlightTypes - semantic types searched for: their columns are shown first
+ * @param {{start?: string, end?: string}} period - the dates searched for, to point out datasets with other dates
  */
-export function ResultSnippet({ dataset, highlightTypes = NO_TYPES }) {
+export function ResultSnippet({ dataset, highlightTypes = NO_TYPES, period }) {
   const {
     title = 'Untitled Dataset',
     description = 'No description available',
@@ -20,6 +22,15 @@ export function ResultSnippet({ dataset, highlightTypes = NO_TYPES }) {
   } = dataset
 
   const size = datasetSize(dataset)
+  const years = datasetYears(dataset)
+  const otherDates = outsidePeriod(dataset, period?.start, period?.end)
+  const rows = Number(dataset.row_count)
+  const facts = [
+    domain,
+    rows > 0 && `${rows.toLocaleString('en-US')} ${rows === 1 ? 'row' : 'rows'}`,
+    size && <span title={datasetSizeTooltip(dataset)}>{size}</span>,
+    years && !otherDates && <span title="The dates found in the data">{years}</span>,
+  ].filter(Boolean)
   // Found only by the semantic search: none of the search words appear in it.
   const byMeaningOnly =
     Array.isArray(dataset.matched_by) && dataset.matched_by.length === 1 && dataset.matched_by[0] === 'meaning'
@@ -40,17 +51,23 @@ export function ResultSnippet({ dataset, highlightTypes = NO_TYPES }) {
   }, [description, expanded])
 
   return (
-    <article className="border-b border-slate-200 px-6 py-5 transition hover:bg-slate-50">
-      <h3 className="text-lg font-semibold text-slate-900 hover:text-[#64518c] transition">
+    <article>
+      <h3 className="text-base font-semibold leading-snug text-slate-900">
         {title}
-        {size && (
-          <span className="ml-1.5 text-sm font-normal text-slate-500" title={datasetSizeTooltip(dataset)}>
-            ({size})
-          </span>
-        )}
       </h3>
-      {domain && (
-        <p className="mt-0.5 text-sm text-slate-500">{domain}</p>
+      <p className="mt-0.5 text-xs text-slate-500">
+        {facts.map((fact, i) => (
+          <Fragment key={i}>
+            {i > 0 && ' · '}
+            {fact}
+          </Fragment>
+        ))}
+      </p>
+      {otherDates && (
+        <p className="mt-1 flex items-center gap-1 text-xs font-medium text-[#6e5320]">
+          <CalendarX className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          Data from {years}, outside the dates you asked for
+        </p>
       )}
       {byMeaningOnly && (
         <p
@@ -64,7 +81,7 @@ export function ResultSnippet({ dataset, highlightTypes = NO_TYPES }) {
       <RichDescription
         ref={descriptionRef}
         text={description}
-        className={`mt-2 text-sm text-slate-600 leading-relaxed ${expanded ? '' : 'line-clamp-3'}`}
+        className={`mt-1.5 text-sm text-slate-600 leading-snug ${expanded ? '' : 'line-clamp-2'}`}
       />
       {(overflows || expanded) && (
         <button
@@ -81,8 +98,8 @@ export function ResultSnippet({ dataset, highlightTypes = NO_TYPES }) {
           {expanded ? 'Show less' : 'Show more'}
         </button>
       )}
-      <DataTypeTags dataset={dataset} className="mt-3" />
-      <ColumnList dataset={dataset} limit={6} highlightTypes={highlightTypes} className="mt-3" />
+      <DataTypeTags dataset={dataset} className="mt-2" />
+      <ColumnList dataset={dataset} limit={4} highlightTypes={highlightTypes} className="mt-2" />
     </article>
   )
 }

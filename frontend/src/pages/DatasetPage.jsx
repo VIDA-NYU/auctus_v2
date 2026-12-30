@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react'
 import HeaderMenu, { CORNER_CLASSES } from '../components/ui/HeaderMenu'
 import DatasetDetail from '../components/DatasetDetail'
+import { usePageTitle } from '../hooks/usePageTitle'
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 
@@ -26,7 +27,7 @@ function DatasetPage() {
         if (!response.ok) throw new Error(`Request failed with status ${response.status}`)
         return { dataset: await response.json() }
       })
-      .catch(() => ({ error: 'Could not load the dataset. Please check that the backend is running.' }))
+      .catch(() => ({ error: 'Could not load the dataset. Check your connection and try again.' }))
       .then((result) => {
         if (!cancelled) setLoaded({ id: datasetId, ...result })
       })
@@ -37,6 +38,7 @@ function DatasetPage() {
 
   // Ignore a result for the previous URL while the new one loads.
   const current = loaded?.id === datasetId ? loaded : null
+  usePageTitle(current?.dataset?.title || 'Dataset')
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-800">
@@ -85,7 +87,7 @@ function DatasetPage() {
           </div>
         ) : (
           <div className="rounded-2xl border border-slate-200 bg-white p-6">
-            <DatasetDetail dataset={current.dataset} />
+            <DatasetDetail dataset={current.dataset} stickyTop={66} />
           </div>
         )}
       </div>

@@ -1,4 +1,4 @@
-import React from 'react';
+import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 
 /**
@@ -15,6 +15,21 @@ import { Link } from 'react-router-dom';
  *   - placeholder: string (optional) — Placeholder text for the input
  */
 export default function SearchBar({ value, onChange, onSearch, showLogo = false, isCompact = false, placeholder = "Search for datasets..." }) {
+  const inputRef = useRef(null);
+
+  // "/" puts the cursor in the search box, unless something is being typed.
+  useEffect(() => {
+    const onSlash = (e) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      e.preventDefault();
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    };
+    document.addEventListener('keydown', onSlash);
+    return () => document.removeEventListener('keydown', onSlash);
+  }, []);
+
   const handleKeyDown = (e) => {
     if (e.key === 'Enter') {
       onSearch();
@@ -22,12 +37,12 @@ export default function SearchBar({ value, onChange, onSearch, showLogo = false,
   };
 
   const wrapperClasses = isCompact
-    ? 'relative flex-1 flex items-center gap-3 rounded-full border border-slate-200 bg-white px-5 py-2 shadow-[0_12px_30px_-18px_rgba(15,23,42,0.45)] transition-shadow focus-within:shadow-[0_16px_40px_-18px_rgba(100,81,140,0.35)]'
-    : 'relative flex-1 flex items-center gap-3 rounded-full border border-slate-200 bg-white px-5 py-4 shadow-[0_12px_30px_-18px_rgba(15,23,42,0.45)] transition-shadow focus-within:shadow-[0_16px_40px_-18px_rgba(100,81,140,0.35)]';
+    ? 'relative min-w-0 flex-1 flex items-center gap-3 rounded-full border border-slate-200 bg-white px-5 py-2 shadow-[0_12px_30px_-18px_rgba(15,23,42,0.45)] transition-shadow focus-within:shadow-[0_16px_40px_-18px_rgba(100,81,140,0.35)]'
+    : 'relative min-w-0 flex-1 flex items-center gap-3 rounded-full border border-slate-200 bg-white px-5 py-4 shadow-[0_12px_30px_-18px_rgba(15,23,42,0.45)] transition-shadow focus-within:shadow-[0_16px_40px_-18px_rgba(100,81,140,0.35)]';
 
   const inputClasses = isCompact
-    ? 'flex-1 bg-transparent text-sm sm:text-base text-slate-900 placeholder:text-slate-400 focus:outline-none'
-    : 'flex-1 bg-transparent text-base sm:text-lg text-slate-900 placeholder:text-slate-400 focus:outline-none';
+    ? 'min-w-0 flex-1 bg-transparent text-sm sm:text-base text-slate-900 placeholder:text-slate-400 focus:outline-none'
+    : 'min-w-0 flex-1 bg-transparent text-base sm:text-lg text-slate-900 placeholder:text-slate-400 focus:outline-none';
 
   const buttonClasses = isCompact
     ? 'inline-flex h-8 w-8 items-center justify-center rounded-full text-[#64518c] transition hover:bg-[#64518c]/10 focus:outline-none focus:ring-2 focus:ring-[#64518c] focus:ring-offset-2'
@@ -41,15 +56,18 @@ export default function SearchBar({ value, onChange, onSearch, showLogo = false,
           to="/"
           className="flex flex-shrink-0 items-center gap-2 font-bold text-lg text-[#64518c] hover:text-[#56457a] transition-colors"
         >
-          <img src="/auctus-logo.min.56edd9aa.svg" alt="" aria-hidden="true" className="h-7 w-7 object-contain" />
-          AUCTUS
+          <img src="/auctus-logo.min.56edd9aa.svg" alt="Auctus home" className="h-7 w-7 object-contain" />
+          <span className="hidden sm:inline">AUCTUS</span>
         </Link>
       )}
 
       {/* Search Input Field - Premium styling with original shadows */}
       <div className={wrapperClasses}>
         <input
+          ref={inputRef}
           type="text"
+          aria-label="Search datasets"
+          aria-keyshortcuts="/"
           value={value}
           onChange={onChange}
           onKeyDown={handleKeyDown}

@@ -16,7 +16,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
  * - histogram_text:        [{ bin, count }]                 most frequent words
  *
  * Vega is large, so it's loaded on first use (a separate chunk), not with the
- * search page.
+ * search page. Each plot is drawn when it scrolls into view: some datasets have
+ * hundreds of columns, and drawing them all at once freezes the page.
  */
 
 const COLOR = '#64518c'
@@ -254,18 +255,30 @@ export default function ColumnHistogram({ plot, width = 160, height = 56 }) {
     let result = null
     const spec = chart.kind === 'binned' ? binnedSpec(chart, width, height) : topSpec(chart, width)
 
-    import('vega-embed')
-      .then(({ default: embed }) => embed(el, spec, { actions: false, renderer: 'svg', tooltip: { theme: 'light' } }))
-      .then((res) => {
-        if (cancelled) res.finalize()
-        else result = res
-      })
-      .catch(() => {
-        if (!cancelled) setFailed(true)
-      })
+    const draw = () =>
+      import('vega-embed')
+        .then(({ default: embed }) => {
+          if (cancelled) return null
+          return embed(el, spec, { actions: false, renderer: 'svg', tooltip: { theme: 'light' } })
+        })
+        .then((res) => {
+          if (cancelled) res?.finalize()
+          else result = res
+        })
+        .catch(() => {
+          if (!cancelled) setFailed(true)
+        })
+
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return
+      observer.disconnect()
+      draw()
+    })
+    observer.observe(el)
 
     return () => {
       cancelled = true
+      observer.disconnect()
       result?.finalize()
     }
   }, [chart, width, height])

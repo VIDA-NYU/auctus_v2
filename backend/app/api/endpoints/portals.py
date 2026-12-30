@@ -23,7 +23,7 @@ DEFAULT_PORTALS = [
 
 
 @router.get("/api/v1/portals")
-async def get_portals_summary():
+def get_portals_summary():
     """Return portal summaries sorted by dataset count."""
     try:
         client = get_client()

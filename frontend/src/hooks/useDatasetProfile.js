@@ -3,62 +3,46 @@ import axios from 'axios'
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 
+/**
+ * The stored profile of a dataset.
+ *
+ * The answer is kept with the ID it belongs to, so right after another dataset
+ * is selected this returns "loading", never the previous dataset's profile.
+ */
 export function useDatasetProfile(datasetId) {
-  const [profile, setProfile] = useState(null)
-  const [isLoadingProfile, setIsLoadingProfile] = useState(false)
-  const [profileError, setProfileError] = useState(null)
+  // { id, profile } or { id, error }
+  const [loaded, setLoaded] = useState(null)
 
   useEffect(() => {
-    if (!datasetId) {
-      setProfile(null)
-      setProfileError(null)
-      setIsLoadingProfile(false)
-      return
-    }
+    if (!datasetId) return undefined
+    // Selecting another dataset cancels the download (some profiles are large).
+    const controller = new AbortController()
 
-    let cancelled = false
-
-    const loadProfile = async () => {
-      setIsLoadingProfile(true)
-      setProfileError(null)
-
-      try {
-        const response = await axios.get(`${API_BASE_URL}/api/datasets/${encodeURIComponent(datasetId)}/profile`, {
-          responseType: 'json',
-          timeout: 30000,
+    axios
+      .get(`${API_BASE_URL}/api/datasets/${encodeURIComponent(datasetId)}/profile`, {
+        responseType: 'json',
+        timeout: 30000,
+        signal: controller.signal,
+      })
+      .then((response) => setLoaded({ id: datasetId, profile: response.data || null }))
+      .catch((err) => {
+        if (axios.isCancel(err)) return
+        setLoaded({
+          id: datasetId,
+          error:
+            err.response?.status === 404
+              ? 'No stored profiling preview is available for this dataset yet.'
+              : 'Could not load the sample. Check your connection and try again.',
         })
+      })
 
-        if (!cancelled) {
-          setProfile(response.data || null)
-          setProfileError(null)
-        }
-      } catch (err) {
-        if (!cancelled) {
-          if (err.response?.status === 404) {
-            setProfile(null)
-            setProfileError('No stored profiling preview is available for this dataset yet.')
-          } else {
-            setProfile(null)
-            setProfileError(
-              err.message === 'Network Error'
-                ? 'Unable to load the dataset profile. Is the backend running at localhost:8000?'
-                : err.message || 'Unable to load dataset profile.',
-            )
-          }
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoadingProfile(false)
-        }
-      }
-    }
-
-    loadProfile()
-
-    return () => {
-      cancelled = true
-    }
+    return () => controller.abort()
   }, [datasetId])
 
-  return { profile, isLoadingProfile, profileError }
+  const current = loaded?.id === datasetId ? loaded : null
+  return {
+    profile: current?.profile ?? null,
+    isLoadingProfile: Boolean(datasetId) && !current,
+    profileError: current?.error ?? null,
+  }
 }

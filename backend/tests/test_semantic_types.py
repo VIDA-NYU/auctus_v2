@@ -1,4 +1,3 @@
-import asyncio
 from copy import deepcopy
 
 import pytest
@@ -24,10 +23,11 @@ def test_aliases():
 
 def test_search_and_detail(monkeypatch):
     tags = ["Postal Code", "NYC Zip Code", "Year"]
-    doc = {"id": "one", TYPES: tags, "profiler_metadata": {"columns": [{"name": "zip", TYPES: tags}]}}
+    doc = {"id": "one", "autoddg_search_description": "postal data", TYPES: tags, "profiler_metadata": {"columns": [{"name": "zip", TYPES: tags}]}}
     class Client:
         def search(self, **kwargs):
             body = kwargs["body"]
+            assert "autoddg_search_description" not in body["_source"]["excludes"]
             assert body["post_filter"]["terms"][TYPES] == sorted(aliases.BY_NAME["Postal Code"])
             assert "Postal Code" in body["aggs"]["semantic_types_count"]["terms"]["exclude"]
             return {"hits": {"total": 1, "hits": [{"_source": deepcopy(doc)}]}, "aggregations": {
@@ -35,13 +35,15 @@ def test_search_and_detail(monkeypatch):
                 "semantic_groups": {"buckets": {"US ZIP Code": {"doc_count": 1}}}}}
 
         def get(self, **kwargs):
+            assert "autoddg_search_description" not in kwargs["_source_excludes"]
             return {"found": True, "_source": deepcopy(doc)}
 
     monkeypatch.setattr(search, "get_client", Client)
     monkeypatch.setattr(datasets, "get_client", Client)
-    result = asyncio.run(search.search(search.SearchQueryRequest(semantic_types=["Postal Code"])))
+    result = search.search(search.SearchQueryRequest(semantic_types=["Postal Code"]))
     assert result["aggregations"]["semantic_types_count"]["buckets"][0] == {"key": "US ZIP Code", "doc_count": 1}
-    detail = asyncio.run(datasets.get_dataset("one"))
+    detail = datasets.get_dataset("one")
+    assert detail["autoddg_search_description"] == "postal data"
     assert detail == result["results"][0]
     assert detail[TYPES] == detail["profiler_metadata"]["columns"][0][TYPES] == ["US ZIP Code", "Year"]
 
@@ -146,6 +148,6 @@ def test_ranked_query_expands_alias_on_both_branches(monkeypatch):
     monkeypatch.setattr(search, "_keyword_candidates", candidates)
     monkeypatch.setattr(search, "_semantic_candidates", candidates)
     req = search.SearchQueryRequest(keywords="homes", semantic_types=["Postal Code", "US ZIP Code"])
-    result = asyncio.run(search.search(req))
+    result = search.search(req)
     assert calls == ["homes", [1.0]]
     assert result["results"][0][TYPES] == ["US ZIP Code"]

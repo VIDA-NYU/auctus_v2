@@ -11,28 +11,32 @@ const PAGE_SIZE = 20
  * @param {string} query - The search query
  * @param {object} filters - Optional filter object
  * @param {boolean} enabled - false to hold the search (e.g. while the query is being interpreted)
- * @returns {object} { results, loading, error, totalResults, suggestion, aggregations, hasMore, loadingMore, loadMore }
+ * @param {boolean} debounce - Coalesce rapid filter changes only.
+ * @returns {object} { results, loading, error, totalResults, suggestion, aggregations, aliases, hasMore, loadingMore, loadMore }
  *   `suggestion`: a corrected spelling of the query when nothing was found, or null.
  *   `aggregations`: counts over all matching datasets (e.g. `semantic_types_count`).
  *   `loadMore()`: append the next page of results; `hasMore` tells whether there is one.
  */
-export function useSearch(query, filters = {}, enabled = true) {
+export function useSearch(query, filters = {}, enabled = true, debounce = false) {
   const [results, setResults] = useState([])
-  const [loading, setLoading] = useState(false)
+  // The search the results are for. Until it is the current one, the search is
+  // loading: also in the render before the request starts, so the page never
+  // shows "no datasets" for a search that hasn't run.
+  const [settled, setSettled] = useState(null)
+  const loading = enabled && (settled?.query !== query || settled?.filters !== filters)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState(null)
   const [totalResults, setTotalResults] = useState(0)
   const [suggestion, setSuggestion] = useState(null)
+  // Aliases belong to the catalog. Keep them when a later search fails.
+  const [aliases, setAliases] = useState()
   const [aggregations, setAggregations] = useState({})
   const [hasMore, setHasMore] = useState(false)
-  // The current search's payload (without offset), so loadMore() asks for the
-  // same search; and a counter so a response to an older search is ignored.
+  // A search and all its pages share one cancellation signal.
   const searchRef = useRef(null)
-  const searchIdRef = useRef(0)
 
   useEffect(() => {
     if (!enabled) return
-    const searchId = ++searchIdRef.current
 
     // Allow search if query is present OR if filters are set
     const hasQuery = query && query.trim() !== ''
@@ -51,6 +55,7 @@ export function useSearch(query, filters = {}, enabled = true) {
       setAggregations({})
       setHasMore(false)
       setError(null)
+      setSettled({ query, filters })
       return
     }
 
@@ -64,30 +69,32 @@ export function useSearch(query, filters = {}, enabled = true) {
       bbox: filters.bbox || null,
       limit: PAGE_SIZE,
     }
-    searchRef.current = payload
+    const controller = new AbortController()
+    const { signal } = controller
+    searchRef.current = { payload, signal }
 
     const performSearch = async () => {
-      setLoading(true)
       setLoadingMore(false)
       setError(null)
 
       try {
-        const response = await axios.post(`${API_BASE_URL}/api/v1/search`, { ...payload, offset: 0 })
-        if (searchId !== searchIdRef.current) return
+        const response = await axios.post(`${API_BASE_URL}/api/v1/search`, { ...payload, offset: 0 }, { signal })
+        if (signal.aborted) return
         const page = response.data.results || []
         const total = response.data.total || 0
         setResults(page)
         setTotalResults(total)
         setSuggestion(response.data.suggestion || null)
         setAggregations(response.data.aggregations || {})
+        setAliases(response.data.aggregations?.semantic_types_count?.aliases ?? {})
         setHasMore(page.length === PAGE_SIZE && page.length < total)
       } catch (err) {
-        if (searchId !== searchIdRef.current) return
+        if (signal.aborted) return
         console.error('Search error:', err)
         setError(
           err.message === 'Network Error'
-            ? 'Unable to connect to the search backend. Is localhost:8000 running?'
-            : err.message || 'An error occurred during search.',
+            ? "Can't reach the search service. Check your connection (the site needs the NYU network or VPN) and try again."
+            : 'The search failed. Please try again.',
         )
         setResults([])
         setTotalResults(0)
@@ -95,34 +102,39 @@ export function useSearch(query, filters = {}, enabled = true) {
         setAggregations({})
         setHasMore(false)
       } finally {
-        if (searchId === searchIdRef.current) setLoading(false)
+        if (!signal.aborted) setSettled({ query, filters })
       }
     }
 
-    performSearch()
-  }, [query, filters, enabled])
+    const timer = debounce ? setTimeout(performSearch, 200) : null
+    if (!debounce) performSearch()
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+      searchRef.current = null
+    }
+  }, [query, filters, enabled, debounce])
 
   const loadMore = useCallback(async () => {
-    const payload = searchRef.current
-    if (!payload || loading || loadingMore || !hasMore) return
-    const searchId = searchIdRef.current
+    if (!searchRef.current || loading || loadingMore || !hasMore) return
+    const { payload, signal } = searchRef.current
     setLoadingMore(true)
     try {
-      const response = await axios.post(`${API_BASE_URL}/api/v1/search`, { ...payload, offset: results.length })
-      if (searchId !== searchIdRef.current) return
+      const response = await axios.post(`${API_BASE_URL}/api/v1/search`, { ...payload, offset: results.length }, { signal })
+      if (signal.aborted) return
       const page = response.data.results || []
       const seen = new Set(results.map((r) => r.id))
       const added = page.filter((r) => !seen.has(r.id))
       setResults((previous) => [...previous, ...added])
       setHasMore(page.length === PAGE_SIZE && added.length > 0 && results.length + added.length < totalResults)
     } catch (err) {
-      if (searchId !== searchIdRef.current) return
+      if (signal.aborted) return
       console.error('Search error (more results):', err)
       // Keep the results shown; the user can try again.
     } finally {
-      if (searchId === searchIdRef.current) setLoadingMore(false)
+      if (!signal.aborted) setLoadingMore(false)
     }
   }, [loading, loadingMore, hasMore, results, totalResults])
 
-  return { results, loading, error, totalResults, suggestion, aggregations, hasMore, loadingMore, loadMore }
+  return { results, loading, error, totalResults, suggestion, aggregations, aliases, hasMore, loadingMore, loadMore }
 }

@@ -10,6 +10,7 @@ and aggregations.
 
 from typing import List, Optional
 import os
+import threading
 from functools import lru_cache
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -36,6 +37,12 @@ except Exception:  # pragma: no cover - runtime
     SentenceTransformer = None
 
 router = APIRouter()
+
+
+# Searches run in threads (see search()). One at a time loads and uses the shared
+# model: its tokenizer can't be used by two threads at once, and embedding a query
+# takes milliseconds.
+_model_lock = threading.Lock()
 
 
 @lru_cache(maxsize=1)
@@ -87,9 +94,10 @@ def get_client():
 
 
 def build_query_vector(keywords: str) -> List[float]:
-    model = get_embedding_model()
-    # Unit length, like the stored dataset vectors, so dot product = cosine.
-    vector = model.encode([keywords], convert_to_numpy=True, normalize_embeddings=True)[0]
+    with _model_lock:
+        model = get_embedding_model()
+        # Unit length, like the stored dataset vectors, so dot product = cosine.
+        vector = model.encode([keywords], convert_to_numpy=True, normalize_embeddings=True)[0]
     try:
         return vector.tolist()
     except Exception:
@@ -126,7 +134,7 @@ FUZZINESS = "AUTO:6,9"
 FUZZY_BOOST = 0.5
 # Candidates fetched from each part (at least offset + limit).
 CANDIDATES = 100
-# Never sent to clients: the embedding (384 floats) and the column plots.
+# Preserve the search description for existing API clients.
 SOURCE_EXCLUDES = ["dataset_vector", "profiler_metadata.columns.plot"]
 
 # Engines whose k-NN search applies filters while searching (OpenSearch 2.x).
@@ -338,7 +346,7 @@ def _clean_result(src: dict) -> dict:
 
 
 @router.post("/api/v1/search")
-async def search(req: SearchQueryRequest):
+def search(req: SearchQueryRequest):  # not async: it blocks, so it runs in a thread and the server keeps answering
     """
     Search datasets using hybrid keyword and semantic vector search.
 

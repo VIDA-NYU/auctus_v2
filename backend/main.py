@@ -3,6 +3,7 @@ import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field
 from typing import Optional, List, Literal
 
@@ -75,6 +76,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# Search results and profiles are large, repetitive JSON.
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 
 # --- Data Models ---
 class SearchFilters(BaseModel):
@@ -98,12 +101,15 @@ class SearchRequest(BaseModel):
     title_boost: float = Field(default=DEFAULT_TITLE_BOOST, ge=0)
 
 # --- Routes ---
+# Endpoints that call OpenSearch, MinIO or the embedding model block, so they are
+# plain functions, which FastAPI runs in a thread pool. This one is async on
+# purpose: the health probe calls it, and it must answer even with the pool full.
 @app.get("/")
-def read_root():
+async def read_root():
     return {"status": "Auctus v2 Backend Running"}
 
 @app.post("/search")
-async def search(request: SearchRequest):
+def search(request: SearchRequest):
     """Search auctus_catalog_master via OpenSearch multi_match against title and description."""
     try:
         client = get_client()
