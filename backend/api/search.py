@@ -36,6 +36,9 @@ try:
 except Exception:  # pragma: no cover - runtime
     SentenceTransformer = None
 
+from api.rerank import rerank
+from api.search_words import search_words
+
 router = APIRouter()
 
 
@@ -62,6 +65,16 @@ class SearchQueryRequest(BaseModel):
     temporal_start: Optional[str] = None
     temporal_end: Optional[str] = None
     bbox: Optional[List[float]] = None  # [min_lon, min_lat, max_lon, max_lat]
+    # Filters read from the question ("bbox", "temporal_start", "temporal_end") rather than set by the
+    # user: datasets whose location or dates aren't known stay, ranked lower, and so
+    # do datasets with other dates ("the last 10 years" shouldn't hide the one
+    # dataset on the topic because it stops in 2014). Most datasets have no known
+    # location, so filtering them out hides good matches.
+    soft_filters: Optional[List[str]] = None
+    # The question as asked, for the LLM steps: search words added to the query
+    # (search_words.py) and the order of the top results (rerank.py). Without it,
+    # only the keywords are searched and the search engine's order is kept.
+    question: Optional[str] = None
     limit: int = 10
     offset: int = 0
     # Which description the BM25 part targets: original / ufd / sfd. The kNN part
@@ -69,7 +82,9 @@ class SearchQueryRequest(BaseModel):
     # description, category/tags and original description at ingest time), and the
     # BM25 part also searches category, tags and column names, so for a clean description-only
     # retrieval comparison use the pure-BM25 /search endpoint.
-    description_source: Optional[str] = DEFAULT_DESCRIPTION_SOURCE
+    # "sfd" (AutoDDG's search description) by default: it ranks better than the
+    # portal's own description.
+    description_source: Optional[str] = "sfd"
 
 
 def get_client():
@@ -121,8 +136,8 @@ def build_query_vector(keywords: str) -> List[float]:
 SEMANTIC_MIN_SIMILARITY = float(os.getenv("SEMANTIC_MIN_SIMILARITY", "0.2"))
 # How much each part counts in the combined score (each part is first scaled to
 # 0-1 by dividing by its best score for the query).
-KEYWORD_WEIGHT = 0.5
-SEMANTIC_WEIGHT = 0.5
+KEYWORD_WEIGHT = 0.3
+SEMANTIC_WEIGHT = 0.7
 # Searched by the keyword part besides the title and the chosen description:
 # the portal's category and tags, and the column names.
 KEYWORD_EXTRA_FIELDS = ["category", "tags", "profiler_metadata.attribute_keywords"]
@@ -132,6 +147,13 @@ KEYWORD_EXTRA_FIELDS = ["category", "tags", "profiler_metadata.attribute_keyword
 # -> "food"). Fuzzy matches count half, so exact matches rank first.
 FUZZINESS = "AUTO:6,9"
 FUZZY_BOOST = 0.5
+# Words of the query a dataset must have to count in "Found N datasets": both of
+# two, three of four. With one, "leading causes of death" found the whole catalog
+# (every description has "of"). The order of the results doesn't use this.
+COUNT_WORDS_NEEDED = "2<75%"
+UNKNOWN_PLACE_WEIGHT = 0.8
+UNKNOWN_DATES_WEIGHT = 0.9
+OTHER_DATES_WEIGHT = 0.85
 # Candidates fetched from each part (at least offset + limit).
 CANDIDATES = 100
 # Preserve the search description for existing API clients.
@@ -174,12 +196,15 @@ def _cosine_from_score(score: float, space_type: str) -> float:
     return 1.0 - (1.0 / score - 1.0) / 2.0 if score > 0 else -1.0
 
 
-def _keyword_query(keywords, fields):
-    """Matches the keywords in `fields`, exactly or (counting less) with typos."""
+def _keyword_query(keywords, fields, words_needed="1"):
+    """Matches the keywords in `fields`, exactly or (counting less) with typos.
+
+    `words_needed` (minimum_should_match): how many of the words a field must have.
+    """
     return {
         "bool": {
             "should": [
-                {"multi_match": {"query": keywords, "fields": fields}},
+                {"multi_match": {"query": keywords, "fields": fields, "minimum_should_match": words_needed}},
                 {
                     "multi_match": {
                         "query": keywords,
@@ -187,6 +212,7 @@ def _keyword_query(keywords, fields):
                         "fuzziness": FUZZINESS,
                         "prefix_length": 1,
                         "boost": FUZZY_BOOST,
+                        "minimum_should_match": words_needed,
                     }
                 },
             ],
@@ -229,7 +255,35 @@ def _semantic_candidates(client, vector, filters, size):
     return found
 
 
-def _combine(keyword, semantic):
+def _or_unknown(clause, field, soft):
+    """`clause`, also passed by datasets without `field` when `soft`."""
+    if not soft:
+        return clause
+    unknown = {"bool": {"must_not": [{"exists": {"field": field}}]}}
+    return {"bool": {"should": [clause, unknown], "minimum_should_match": 1}}
+
+
+def _overlaps(coverage, start, end):
+    """Whether a dataset's dates overlap the asked ones (ISO dates, either may be None)."""
+    first, last = coverage.get("start"), coverage.get("end")
+    return not (start and last and last[:10] < start[:10]) and not (end and first and first[:10] > end[:10])
+
+
+def _coverage_weight(source, soft_bbox, start=None, end=None):
+    """Lowers a dataset kept by a soft filter although its location or dates aren't known or its dates don't match."""
+    weight = 1.0
+    if soft_bbox and not (source.get("spatial_coverage") or {}).get("areas"):
+        weight *= UNKNOWN_PLACE_WEIGHT
+    if start or end:
+        coverage = source.get("temporal_coverage") or {}
+        if not (coverage.get("start") or coverage.get("end")):  # stored with empty dates when unknown
+            weight *= UNKNOWN_DATES_WEIGHT
+        elif not _overlaps(coverage, start, end):
+            weight *= OTHER_DATES_WEIGHT
+    return weight
+
+
+def _combine(keyword, semantic, weight=None):
     """Rank the union of both parts by the weighted sum of their scaled scores.
 
     Returns [(id, source, matched_by)], best first, where matched_by lists
@@ -242,7 +296,8 @@ def _combine(keyword, semantic):
         kw = keyword[doc_id][0] / best_kw if doc_id in keyword else 0.0
         sem = semantic[doc_id][0] / best_sem if doc_id in semantic else 0.0
         source = (keyword.get(doc_id) or semantic[doc_id])[1]
-        scored.append((KEYWORD_WEIGHT * kw + SEMANTIC_WEIGHT * sem, kw, doc_id, source))
+        score = KEYWORD_WEIGHT * kw + SEMANTIC_WEIGHT * sem
+        scored.append((score * weight(source) if weight else score, kw, doc_id, source))
     scored.sort(key=lambda t: (-t[0], -t[1], t[2]))
     return [
         (doc_id, source, [m for m, part in (("keywords", keyword), ("meaning", semantic)) if doc_id in part])
@@ -423,13 +478,24 @@ def search(req: SearchQueryRequest):  # not async: it blocks, so it runs in a th
     semantic_type_values = type_aliases.expand(req.semantic_types or [])
     semantic_filter = {"terms": {"stratyper_types": semantic_type_values}} if semantic_type_values else None
 
+    # Only for a search with words: filters alone would list every dataset
+    # without a known location.
+    soft = set(req.soft_filters or []) if (req.keywords or "").strip() else set()
+    # Older clients send "temporal" for the whole range.
+    soft_start = req.temporal_start if "temporal" in soft or "temporal_start" in soft else None
+    soft_end = req.temporal_end if "temporal" in soft or "temporal_end" in soft else None
+    soft_bbox = "bbox" in soft and bool(req.bbox)
+
     # Temporal overlap: ensure dataset window overlaps requested window
-    if req.temporal_start:
+    # (dates read from the question only lower the others, see _coverage_weight)
+    if req.temporal_start and not soft_start:
         # dataset.end >= temporal_start
-        filter_clauses.append({"range": {"temporal_coverage.end": {"gte": req.temporal_start}}})
-    if req.temporal_end:
+        clause = {"range": {"temporal_coverage.end": {"gte": req.temporal_start}}}
+        filter_clauses.append(clause)
+    if req.temporal_end and not soft_end:
         # dataset.start <= temporal_end
-        filter_clauses.append({"range": {"temporal_coverage.start": {"lte": req.temporal_end}}})
+        clause = {"range": {"temporal_coverage.start": {"lte": req.temporal_end}}}
+        filter_clauses.append(clause)
 
     if req.bbox:
         try:
@@ -441,16 +507,15 @@ def search(req: SearchQueryRequest):  # not async: it blocks, so it runs in a th
         # Match the areas where the dataset has data (clusters of points), not
         # one box around all of it: a dataset with points in Manhattan and in
         # Buffalo shouldn't match a search over Albany.
-        filter_clauses.append(
-            {
-                "geo_shape": {
-                    "spatial_coverage.areas": {
-                        "shape": {"type": "envelope", "coordinates": envelope},
-                        "relation": "intersects",
-                    }
+        clause = {
+            "geo_shape": {
+                "spatial_coverage.areas": {
+                    "shape": {"type": "envelope", "coordinates": envelope},
+                    "relation": "intersects",
                 }
             }
-        )
+        }
+        filter_clauses.append(_or_unknown(clause, "spatial_coverage.areas", soft_bbox))
 
     keywords = (req.keywords or "").strip()
 
@@ -488,16 +553,24 @@ def search(req: SearchQueryRequest):  # not async: it blocks, so it runs in a th
     try:
         keyword = _keyword_candidates(client, keywords, keyword_fields, all_filters, candidates)
         semantic = _semantic_candidates(client, build_query_vector(keywords), all_filters, candidates)
-        ranked = _combine(keyword, semantic)
+        # Search again with the words datasets use for what the question asks. Not
+        # when nothing matched: the LLM makes up words for nonsense too.
+        words = search_words(req.question) if keyword or semantic else []
+        if words:
+            query = " ".join([keywords, *words])
+            keyword = _keyword_candidates(client, query, keyword_fields, all_filters, candidates)
+            semantic = _semantic_candidates(client, build_query_vector(query), all_filters, candidates)
+        ranked = _combine(keyword, semantic, lambda s: _coverage_weight(s, soft_bbox, soft_start, soft_end))
+        ranked = rerank(req.question, ranked)
 
-        # Total and facets over every match, not only the candidates: datasets
-        # that pass the filters and match the keywords or are semantic matches.
+        # Total and facets: datasets that pass the filters and have most of the
+        # words, or are candidates.
         match_query = {
             "bool": {
                 "filter": filter_clauses,
                 "should": [
-                    _keyword_query(keywords, keyword_fields),
-                    {"ids": {"values": list(semantic)}},
+                    _keyword_query(keywords, keyword_fields, COUNT_WORDS_NEEDED),
+                    {"ids": {"values": list(keyword.keys() | semantic.keys())}},
                 ],
                 "minimum_should_match": 1,
             }

@@ -36,7 +36,7 @@ import httpx
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from api.places import lookup_places
+from api.places import AREA_KINDS, find_named_place
 from providers import get_provider
 from storage.opensearch_client import AUCTUS_INDEX_NAME, get_client
 
@@ -143,23 +143,55 @@ def _call_portkey(client, messages: list[dict[str, str]]) -> str:
     return completion.choices[0].message.content
 
 
-def _call_fallback(messages: list[dict[str, str]]) -> str:
+def _call_fallback(
+    messages: list[dict[str, str]],
+    max_tokens: int = 300,
+    timeout: float = FALLBACK_TIMEOUT_SECONDS,
+    json_object: bool = True,
+) -> str:
     headers = {"Authorization": f"Bearer {QUERY_FALLBACK_API_KEY}"} if QUERY_FALLBACK_API_KEY else {}
     response = httpx.post(
         f"{QUERY_FALLBACK_URL}/chat/completions",
         headers=headers,
-        timeout=FALLBACK_TIMEOUT_SECONDS,
+        timeout=timeout,
         json={
             "model": QUERY_FALLBACK_MODEL,
             "temperature": 0,
-            "max_tokens": 300,
+            "max_tokens": max_tokens,
             "messages": messages,
             # Ollama and most OpenAI-compatible servers then answer with JSON only.
-            "response_format": {"type": "json_object"},
+            **({"response_format": {"type": "json_object"}} if json_object else {}),
         },
     )
     response.raise_for_status()
     return response.json()["choices"][0]["message"]["content"]
+
+
+def ask_llm(system: str, user: str, max_tokens: int, timeout: float, model: str) -> str:
+    """One short answer, for search_words.py and rerank.py: from Portkey, else from
+    the backup, like _call_llm. Raises when neither is configured or both fail.
+    `timeout` (seconds) is for the backup; Portkey has the client's own."""
+    global _portkey_skip_until
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    client = _get_portkey_client()
+    if client is not None and time.monotonic() >= _portkey_skip_until:
+        try:
+            completion = client.chat.completions.create(
+                model=model,
+                temperature=0,
+                max_tokens=max_tokens,
+                thinking={"type": "enabled", "budget_tokens": 0},
+                messages=messages,
+            )
+            return completion.choices[0].message.content or ""
+        except Exception as exc:
+            _portkey_skip_until = time.monotonic() + PORTKEY_RETRY_SECONDS
+            if not QUERY_FALLBACK_URL:
+                raise
+            logger.warning("Portkey failed for a search (%s); using the backup LLM", exc)
+    if not QUERY_FALLBACK_URL:
+        raise RuntimeError("no LLM available for searches")
+    return _call_fallback(messages, max_tokens, timeout, json_object=False) or ""
 
 
 def _call_llm(query: str, sources: list[tuple[str, str | None]]) -> str | None:
@@ -249,12 +281,6 @@ _NOT_SUBJECT = {
 } | set().union(*_TYPE_WORDS.values())
 
 
-# Words for kinds of areas, not areas: "by county" is no place to filter by.
-_AREA_KINDS = {
-    "county", "counties", "state", "states", "city", "cities", "borough", "boroughs", "district", "districts",
-    "neighborhood", "neighborhoods", "neighbourhood", "zip", "zipcode", "zipcodes", "area", "areas", "region",
-    "regions", "country", "countries", "town", "towns", "block", "blocks", "tract", "tracts", "community", "ward",
-}
 # Short names of cities whose portal may be the source ("NYC Open Data").
 _CITY_ALIASES = {"nyc": "new york", "new york city": "new york"}
 
@@ -295,7 +321,7 @@ def _clean(answer: dict[str, Any], query: str, sources: list[str]) -> dict[str, 
 
     place = answer.get("place")
     place = " ".join(place.split())[:100] if isinstance(place, str) and place.strip() else None
-    if place and set(_words(place).split()) <= _AREA_KINDS:
+    if place and set(_words(place).split()) <= AREA_KINDS:
         place = None  # "by county", "by state"
     # "Chicago data portal", "NYC Open Data": the city names the source, not an area.
     if place:
@@ -327,20 +353,6 @@ def _clean(answer: dict[str, Any], query: str, sources: list[str]) -> dict[str, 
 
 def _words(text: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
-
-
-def _same_place(asked: str, place: dict[str, Any]) -> bool:
-    """Whether a found place is the one the query names, not a loose match.
-
-    The place lookup also returns places whose names only resemble the query
-    ("Atlantisxyz" -> "Atlantis Plaza"). Accept a place when its name is part
-    of what was asked ("New York" for "New York State") or what was asked is
-    part of its full name ("Kings County" for "Kings County, New York").
-    """
-    asked, name, label = _words(asked), _words(place.get("name", "")), _words(place.get("label", ""))
-    if not asked or not name:
-        return False
-    return f" {name} " in f" {asked} " or f" {asked} " in f" {label} "
 
 
 # ---------------------------------------------------------------------------
@@ -432,7 +444,10 @@ async def interpret(req: InterpretRequest) -> dict[str, Any]:
           asks for: `types`, `source`, `temporal_start`, `temporal_end`, `bbox`.
         - `place`: `{"name", "label"}` of the area used for `bbox`, or null.
     """
+    from api import search_words  # it imports this module
+
     query = " ".join(req.query.split())
+    search_words.start(query)  # for the search that follows
     if not needs_interpretation(query):
         return _not_interpreted(query, "short")
 
@@ -459,15 +474,16 @@ async def interpret(req: InterpretRequest) -> dict[str, Any]:
     result = {"interpreted": True, "reason": None, "topic": cleaned["topic"], "filters": cleaned["filters"], "place": None}
 
     if cleaned["place_name"]:
+        # The place lookup doesn't know "NYC".
+        name = _CITY_ALIASES.get(_words(cleaned["place_name"]), cleaned["place_name"])
         try:
-            places = await lookup_places(cleaned["place_name"], limit=5)
+            place = await find_named_place(name)
         except Exception as exc:
-            logger.warning("Place lookup failed for %r: %s", cleaned["place_name"], exc)
-            places = []
-        places = [p for p in places if _same_place(cleaned["place_name"], p)]
-        if places:
-            result["filters"]["bbox"] = places[0]["bbox"]
-            result["place"] = {"name": places[0]["name"], "label": places[0]["label"]}
+            logger.warning("Place lookup failed for %r: %s", name, exc)
+            place = None
+        if place:
+            result["filters"]["bbox"] = place["bbox"]
+            result["place"] = {"name": place["name"], "label": place["label"]}
         else:
             # An area we can't locate can't filter; keep it in the topic instead.
             result["topic"] = f"{result['topic']} {cleaned['place_name']}".strip()

@@ -67,6 +67,8 @@ export function useSearch(query, filters = {}, enabled = true, debounce = false)
       temporal_start: filters.temporal_start || null,
       temporal_end: filters.temporal_end || null,
       bbox: filters.bbox || null,
+      soft_filters: filters.soft_filters || null,
+      question: filters.question || null,
       limit: PAGE_SIZE,
     }
     const controller = new AbortController()
