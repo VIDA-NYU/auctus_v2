@@ -1,3 +1,4 @@
+import { displayTypes } from '../utils/semanticAliases'
 import { useEffect, useMemo, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import axios from 'axios'
@@ -42,7 +43,6 @@ function ResultsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const location = useLocation()
   const [openDropdown, setOpenDropdown] = useState(null)
-  const [editKeywords, setEditKeywords] = useState('')
   const [editFilters, setEditFilters] = useState({
     source: [],
     types: [],
@@ -56,6 +56,9 @@ function ResultsPage() {
   const portals = usePortals()
 
   const query = useMemo(() => searchParams.get('q') || '', [searchParams])
+  // Filter-only navigation must not overwrite an unsubmitted query.
+  const [draft, setDraft] = useState({ query, text: query })
+  if (draft.query !== query) setDraft({ query, text: query })
   usePageTitle(query || 'Search')
 
   // The selected dataset is in the URL too, but isn't part of the search:
@@ -99,7 +102,6 @@ function ResultsPage() {
   }, [searchKey])
 
   useEffect(() => {
-    setEditKeywords(query)
     setEditFilters({
       source: filtersFromParams.source || [],
       types: filtersFromParams.types || [],
@@ -108,7 +110,7 @@ function ResultsPage() {
       temporal_end: filtersFromParams.temporal_end || '',
       bbox: filtersFromParams.bbox || null,
     })
-  }, [query, filtersFromParams])
+  }, [filtersFromParams])
 
   // A natural-language query is first turned into a topic and filters (see
   // utils/interpretation.js); the search waits until that is in the URL.
@@ -117,24 +119,30 @@ function ResultsPage() {
 
   useEffect(() => {
     if (!needsInterpretation(searchParams)) return undefined
-    let cancelled = false
+    const controller = new AbortController()
     axios
-      .post(`${API_BASE_URL}/api/v1/interpret`, { query: searchParams.get('q') }, { timeout: INTERPRET_TIMEOUT_MS })
+      .post(`${API_BASE_URL}/api/v1/interpret`, { query: searchParams.get('q') }, { timeout: INTERPRET_TIMEOUT_MS, signal: controller.signal })
       .then((response) => response.data)
       .catch(() => null) // search the query as typed
       .then((result) => {
-        if (!cancelled) setSearchParams(withInterpretation(searchParams, result), { replace: true })
+        if (!controller.signal.aborted) setSearchParams(withInterpretation(searchParams, result), { replace: true })
       })
     return () => {
-      cancelled = true
+      controller.abort()
     }
   }, [searchParams, setSearchParams])
 
-  const { results, loading, error, totalResults, suggestion, aggregations, hasMore, loadingMore, loadMore } = useSearch(
+  const { results, loading, error, totalResults, suggestion, aggregations, aliases, hasMore, loadingMore, loadMore } = useSearch(
     keywords,
     filtersFromParams,
     !interpreting,
+    Boolean(location.state?.filtering),
   )
+
+  // Until the first response, a legacy URL can contain several names for one type.
+  const resolvingTypes = !aliases && (interpreting || loading)
+  const selectedTypes = resolvingTypes ? [] : displayTypes(editFilters.semantic_types, aliases)
+  const activeTypes = resolvingTypes ? [] : displayTypes(filtersFromParams.semantic_types, aliases)
 
   // Search again for the suggested spelling, keeping the filters.
   const searchSuggestion = () => {
@@ -190,7 +198,8 @@ function ResultsPage() {
   const searchFor = (text, filters, options) => {
     const params = new URLSearchParams()
     params.set('q', text.trim())
-    ;['source', 'types', 'semantic_types'].forEach((key) => (filters[key] || []).forEach((v) => params.append(key, v)))
+    displayTypes(filters.semantic_types, aliases).forEach((v) => params.append('semantic_types', v))
+    ;['source', 'types'].forEach((key) => (filters[key] || []).forEach((v) => params.append(key, v)))
     if (filters.temporal_start) params.set('temporal_start', filters.temporal_start)
     if (filters.temporal_end) params.set('temporal_end', filters.temporal_end)
     if (filters.bbox) params.set('bbox', filters.bbox.join(','))
@@ -201,7 +210,7 @@ function ResultsPage() {
   // so Back returns to the search before them.
   const filterStep = { state: { filtering: true }, replace: Boolean(location.state?.filtering) }
 
-  const handleSearch = () => searchFor(editKeywords, editFilters)
+  const handleSearch = () => searchFor(draft.text, editFilters)
 
   const getActiveCount = (filterId) => {
     switch (filterId) {
@@ -210,7 +219,7 @@ function ResultsPage() {
       case 'dataType':
         return Array.isArray(editFilters.types) ? editFilters.types.length : 0
       case 'semanticType':
-        return Array.isArray(editFilters.semantic_types) ? editFilters.semantic_types.length : 0
+        return selectedTypes.length
       case 'date':
         return (editFilters.temporal_start ? 1 : 0) + (editFilters.temporal_end ? 1 : 0)
       case 'location':
@@ -235,6 +244,7 @@ function ResultsPage() {
     const next = { ...editFilters }
     if (key === 'temporal') Object.assign(next, { temporal_start: '', temporal_end: '' })
     else if (key === 'bbox') next.bbox = null
+    else if (key === 'semantic_types') next.semantic_types = selectedTypes.filter((t) => t !== value)
     else next[key] = next[key].filter((v) => v !== value)
     setEditFilters(next)
     searchFor(query, next, filterStep)
@@ -253,7 +263,7 @@ function ResultsPage() {
 
   // Add a semantic type to the current search's filters (from the dataset panel).
   const addSemanticType = (type) => {
-    if (searchParams.getAll('semantic_types').includes(type)) return
+    if (activeTypes.includes(type)) return
     const params = new URLSearchParams(searchParams)
     params.append('semantic_types', type)
     params.delete('dataset')
@@ -273,8 +283,8 @@ function ResultsPage() {
         {/* Right padding keeps the search bar clear of the menu until the screen is wide enough. */}
         <div className="mx-auto max-w-6xl py-3 pl-4 pr-20 sm:pl-6 2xl:pr-6">
           <SearchBar
-            value={editKeywords}
-            onChange={(e) => setEditKeywords(e.target.value)}
+            value={draft.text}
+            onChange={(e) => setDraft({ query, text: e.target.value })}
             onSearch={handleSearch}
             isCompact={true}
             showLogo={true}
@@ -282,6 +292,7 @@ function ResultsPage() {
           />
           <ActiveFilters
             params={searchParams}
+            semanticTypes={activeTypes}
             onRemove={removeFilter}
             onExactWords={() => setSearchParams(withExactWords(new URLSearchParams(searchKey)))}
           />
@@ -329,7 +340,8 @@ function ResultsPage() {
                 {id === 'semanticType' && (
                   <SemanticTypeFilter
                     options={aggregations?.semantic_types_count?.buckets || []}
-                    selected={editFilters.semantic_types}
+                    aliases={aliases}
+                    selected={selectedTypes}
                     onChange={(arr) => updateEditFilter('semantic_types', arr)}
                   />
                 )}
@@ -432,7 +444,7 @@ function ResultsPage() {
                   hasMore={hasMore}
                   loadingMore={loadingMore}
                   onLoadMore={loadMore}
-                  highlightTypes={filtersFromParams.semantic_types}
+                  highlightTypes={activeTypes}
                   onPickType={addSemanticType}
                   period={{ start: filtersFromParams.temporal_start, end: filtersFromParams.temporal_end }}
                   datasetOpen={Boolean(datasetId)}

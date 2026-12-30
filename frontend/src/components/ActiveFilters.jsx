@@ -5,7 +5,7 @@ import { formatPeriod } from '../utils/coverage'
 const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1)
 
 /** The active filters as chips: { key, value, label, auto }. */
-function chips(params) {
+function chips(params, semanticTypes) {
   const auto = autoKeys(params)
   const each = (key, label) =>
     params.getAll(key).map((value) => ({ key, value, label: label(value), auto: auto.includes(key) }))
@@ -20,7 +20,7 @@ function chips(params) {
       : []),
     ...each('source', (v) => v),
     ...each('types', (v) => `${capitalize(v)} data`),
-    ...each('semantic_types', (v) => `Column: ${v}`),
+    ...semanticTypes.map((value) => ({ key: 'semantic_types', value, label: `Column: ${value}` })),
   ]
 }
 
@@ -29,14 +29,15 @@ function chips(params) {
  * was read as something shorter) and each active filter, removable with one
  * click. Filters read from the question have a sparkle.
  *
- * @param {URLSearchParams} params - the results page's URL
+ * @param {URLSearchParams} params
+ * @param {string[]} semanticTypes - Unique display names for the selected types. - the results page's URL
  * @param {(key: string, value?: string) => void} onRemove - key is a URL filter, or "temporal" for both dates
  * @param {() => void} onExactWords - search the words as typed instead
  */
-export default function ActiveFilters({ params, onRemove, onExactWords }) {
+export default function ActiveFilters({ params, semanticTypes, onRemove, onExactWords }) {
   const q = params.get('q') || ''
   const topic = params.get('exact') === '1' ? null : params.get('topic')
-  const list = chips(params)
+  const list = chips(params, semanticTypes)
   const interpreted = topic !== null && (topic !== q || list.some((c) => c.auto))
   if (!interpreted && !list.length) return null
 
