@@ -22,6 +22,11 @@ export function autoKeys(params) {
   return (params.get('auto') || '').split(',').filter((k) => FILTER_KEYS.includes(k))
 }
 
+// A manually edited date stays strict even when the other bound is inferred.
+export function softFilterKeys(params) {
+  return autoKeys(params).filter((k) => k === 'bbox' || k === 'temporal_start' || k === 'temporal_end')
+}
+
 /** Whether the query in the URL still has to be interpreted. */
 export function needsInterpretation(params) {
   const q = (params.get('q') || '').trim()
@@ -51,7 +56,11 @@ export function withInterpretation(params, result) {
     next.set('topic', next.get('q') || '')
     return next
   }
-  const keys = FILTER_KEYS.filter((k) => result.filters?.[k] != null)
+  const keys = FILTER_KEYS.filter((k) => {
+    // A new question can supply missing dates, but cannot overwrite manual ones.
+    if (k.startsWith('temporal_') && params.has(k) && !autoKeys(params).includes(k)) return false
+    return result.filters?.[k] != null
+  })
   keys.forEach((k) => setFilter(next, k, result.filters[k]))
   next.set('topic', result.topic ?? '')
   if (keys.length) next.set('auto', keys.join(','))

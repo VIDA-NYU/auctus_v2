@@ -64,7 +64,7 @@ class SearchQueryRequest(BaseModel):
     temporal_start: Optional[str] = None
     temporal_end: Optional[str] = None
     bbox: Optional[List[float]] = None  # [min_lon, min_lat, max_lon, max_lat]
-    # Filters read from the question ("bbox", "temporal") rather than set by the
+    # Filters read from the question ("bbox", "temporal_start", "temporal_end") rather than set by the
     # user: datasets whose location or dates aren't known stay, ranked lower, and so
     # do datasets with other dates ("the last 10 years" shouldn't hide the one
     # dataset on the topic because it stops in 2014). Most datasets have no known
@@ -146,8 +146,6 @@ KEYWORD_EXTRA_FIELDS = ["category", "tags", "profiler_metadata.attribute_keyword
 # -> "food"). Fuzzy matches count half, so exact matches rank first.
 FUZZINESS = "AUTO:6,9"
 FUZZY_BOOST = 0.5
-# Candidates fetched from each part (at least offset + limit).
-CANDIDATES = 100
 # Words of the query a dataset must have to count in "Found N datasets": both of
 # two, three of four. With one, "leading causes of death" found the whole catalog
 # (every description has "of"). The order of the results doesn't use this.
@@ -155,6 +153,8 @@ COUNT_WORDS_NEEDED = "2<75%"
 UNKNOWN_PLACE_WEIGHT = 0.8
 UNKNOWN_DATES_WEIGHT = 0.9
 OTHER_DATES_WEIGHT = 0.85
+# Candidates fetched from each part (at least offset + limit).
+CANDIDATES = 100
 # Never sent to clients: the embedding (384 floats), the column plots, and the
 # search-focused description, which is only there to be searched (it was about 70%
 # of a page of results).
@@ -270,12 +270,12 @@ def _overlaps(coverage, start, end):
     return not (start and last and last[:10] < start[:10]) and not (end and first and first[:10] > end[:10])
 
 
-def _coverage_weight(source, soft_bbox, soft_dates, start=None, end=None):
+def _coverage_weight(source, soft_bbox, start=None, end=None):
     """Lowers a dataset kept by a soft filter although its location or dates aren't known or its dates don't match."""
     weight = 1.0
     if soft_bbox and not (source.get("spatial_coverage") or {}).get("areas"):
         weight *= UNKNOWN_PLACE_WEIGHT
-    if soft_dates:
+    if start or end:
         coverage = source.get("temporal_coverage") or {}
         if not (coverage.get("start") or coverage.get("end")):  # stored with empty dates when unknown
             weight *= UNKNOWN_DATES_WEIGHT
@@ -483,16 +483,18 @@ def search(req: SearchQueryRequest):  # not async: it blocks, so it runs in a th
     # Only for a search with words: filters alone would list every dataset
     # without a known location.
     soft = set(req.soft_filters or []) if (req.keywords or "").strip() else set()
-    soft_dates = "temporal" in soft and bool(req.temporal_start or req.temporal_end)
+    # Older clients send "temporal" for the whole range.
+    soft_start = req.temporal_start if "temporal" in soft or "temporal_start" in soft else None
+    soft_end = req.temporal_end if "temporal" in soft or "temporal_end" in soft else None
     soft_bbox = "bbox" in soft and bool(req.bbox)
 
     # Temporal overlap: ensure dataset window overlaps requested window
     # (dates read from the question only lower the others, see _coverage_weight)
-    if req.temporal_start and not soft_dates:
+    if req.temporal_start and not soft_start:
         # dataset.end >= temporal_start
         clause = {"range": {"temporal_coverage.end": {"gte": req.temporal_start}}}
         filter_clauses.append(clause)
-    if req.temporal_end and not soft_dates:
+    if req.temporal_end and not soft_end:
         # dataset.start <= temporal_end
         clause = {"range": {"temporal_coverage.start": {"lte": req.temporal_end}}}
         filter_clauses.append(clause)
@@ -560,7 +562,7 @@ def search(req: SearchQueryRequest):  # not async: it blocks, so it runs in a th
             query = " ".join([keywords, *words])
             keyword = _keyword_candidates(client, query, keyword_fields, all_filters, candidates)
             semantic = _semantic_candidates(client, build_query_vector(query), all_filters, candidates)
-        ranked = _combine(keyword, semantic, lambda s: _coverage_weight(s, soft_bbox, soft_dates, req.temporal_start, req.temporal_end))
+        ranked = _combine(keyword, semantic, lambda s: _coverage_weight(s, soft_bbox, soft_start, soft_end))
         ranked = rerank(req.question, ranked)
 
         # Total and facets: datasets that pass the filters and have most of the

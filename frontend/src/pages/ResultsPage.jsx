@@ -14,7 +14,7 @@ import ActiveFilters from '../components/ActiveFilters'
 import SearchProgress from '../components/SearchProgress'
 import HeaderMenu, { CORNER_CLASSES } from '../components/ui/HeaderMenu'
 import {
-  autoKeys,
+  softFilterKeys,
   carryInterpretation,
   needsInterpretation,
   searchKeywords,
@@ -85,11 +85,8 @@ function ResultsPage() {
     // location or dates aren't known).
     const q = searchParams.get('q')
     if (q && searchParams.get('exact') !== '1') f.question = q
-    const auto = autoKeys(searchParams)
-    f.soft_filters = [
-      ...(auto.includes('bbox') ? ['bbox'] : []),
-      ...(auto.some((k) => k.startsWith('temporal_')) ? ['temporal'] : []),
-    ]
+    const soft = softFilterKeys(searchParams)
+    if (soft.length) f.soft_filters = soft
     if (temporalStart) f.temporal_start = temporalStart
     if (temporalEnd) f.temporal_end = temporalEnd
     if (bboxStr) {
